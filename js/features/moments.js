@@ -83,6 +83,14 @@
         if (typeof showNotification === 'function') showNotification(msg, type || 'info');
     }
 
+    // 若启用了自定义人设，则按人设语气改写文本
+    function toneText(s) {
+        try {
+            if (typeof global.cxApplyPersonaTone === 'function') return global.cxApplyPersonaTone(s);
+        } catch (e) {}
+        return s;
+    }
+
     /* ---------------- 梦角回复引擎（依据内容匹配） ---------------- */
     var EMOJIS = ['😊', '😍', '🥰', '😘', '🤗', '🥺', '😭', '😂', '😆', '🤔',
         '😴', '😌', '😋', '🍰', '🍓', '☕', '🌸', '🌙', '✨', '❤️',
@@ -460,7 +468,7 @@
                 cur.comments = cur.comments || [];
                 cur.comments.push({
                     id: uid(), author: 'partner',
-                    text: genReplyToComment(text, postText), createdAt: Date.now()
+                    text: toneText(genReplyToComment(text, postText)), createdAt: Date.now()
                 });
                 save().then(rerender);
             }, 1200 + Math.random() * 1400);
@@ -602,7 +610,7 @@
                     p.comments = p.comments || [];
                     p.comments.push({
                         id: uid(), author: 'partner',
-                        text: genPostComment(p), createdAt: Date.now()
+                        text: toneText(genPostComment(p)), createdAt: Date.now()
                     });
                     save().then(rerender);
                 }, 1600 + Math.random() * 1000);
@@ -740,4 +748,741 @@
         _genPostComment: genPostComment,
         _genReplyToComment: genReplyToComment
     };
+})(window);
+
+/* ================================================================
+ *  智能回复引擎 · 进场主动消息
+ * ---------------------------------------------------------------
+ *  1) 接管 window.simulateReply：回复依据你发出的消息生成。
+ *     优先级：自定义回复库中语义相近的条目 → 按内容匹配的规则模板 →
+ *     兜底模板（会引用你的原话），避免答非所问。
+ *  2) 每次进入页面（入场声明/欢迎动画结束后）2 秒，梦角主动发一条消息，
+ *     按时段问候，且不会连续重复同一句。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    var FALLBACKS = [
+        '嗯，「{q}」——我在听着呢，接着说。',
+        '「{q}」……我记下了，然后呢？',
+        '原来是这样，{q}。你现在感觉怎么样？',
+        '你说「{q}」的时候，我在想你的表情。'
+    ];
+
+    var CHAT_RULES = [
+        { re: /(在吗|在不在|在么|你好|嗨|hello|hi\b|哈喽)/i, replies: [
+            '在的，我一直在呀。', '嗯，我在呢，怎么啦？', '在呀，刚好在想你。'
+        ] },
+        { re: /(晚安|好梦|睡了|去睡|睡觉)/, replies: [
+            '晚安，做个好梦 ✦', '晚安啦，明天见。', '去睡吧，我守着你。'
+        ] },
+        { re: /(早安|早上好|起床|早呀)/, replies: [
+            '早安，今天也要好好的 ✦', '早呀，昨晚睡得好吗？'
+        ] },
+        { re: /(累|困|疲惫|辛苦|加班|熬夜)/, replies: [
+            '辛苦了……{q}，先歇一会儿吧。', '听得出来你累了，别硬撑，我陪着你。', '累了就靠一靠我，别自己扛着。', '今天辛苦了，早点休息好吗？'
+        ] },
+        { re: /(难过|伤心|想哭|哭|委屈|失落|崩溃|焦虑|郁闷|难受)/, replies: [
+            '怎么了，{q}……愿意跟我说说吗？', '抱抱你，我在这儿呢。', '别一个人憋着，跟我讲讲好不好？', '我听着呢，你慢慢说。'
+        ] },
+        { re: /(生气|气死|可恶|讨厌|过分|火大|烦死)/, replies: [
+            '谁惹你生气了？我站你这边。', '别气坏了身体，先深呼吸一下。', '嗯，{q}——换我我也会生气。'
+        ] },
+        { re: /(开心|高兴|快乐|哈哈|嘻嘻|好耶|太棒|舒服|爽)/, replies: [
+            '看你这么开心，我也跟着高兴起来了。', '哈哈，{q}，真好。', '发生什么好事啦？快跟我讲讲。'
+        ] },
+        { re: /(想你|想我|喜欢|爱你)/, replies: [
+            '我也想你，一直都在。', '被你这么一说，心里暖暖的。', '嗯，我也一样的想你。'
+        ] },
+        { re: /(吃|饭|饿|奶茶|火锅|咖啡|烧烤|外卖|好吃|馋)/, replies: [
+            '{q}——听着就馋了，吃的什么呀？', '别饿着自己，记得按时吃饭。', '好好吃一顿，吃饱了心情也会好。'
+        ] },
+        { re: /(天气|下雨|雨|下雪|好冷|好热|冷|热|刮风)/, replies: [
+            '外面是这样呀，出门记得照顾好自己。', '{q}……记得添衣，别着凉了。'
+        ] },
+        { re: /(上班|工作|老板|同事|开会|考试|学习|作业|论文|上课)/, replies: [
+            '{q}——辛苦啦，忙完记得歇一歇。', '慢慢来，别给自己太大压力，我相信你。'
+        ] },
+        { re: /(生病|头疼|感冒|发烧|肚子疼|不舒服|咳嗽|疼)/, replies: [
+            '不舒服就先休息，多喝点热水，别硬撑。', '要不要去看看医生？我有点担心你。'
+        ] },
+        { re: /(为什么|怎么|什么|哪|谁|几点|多少|是不是|能不能|可不可以|\?|？)/, replies: [
+            '嗯……你说{q}呀，我想想——你先说说你的想法？', '{q}……这个问题我想认真回答你，你心里是怎么想的？'
+        ] },
+        { re: /(今天|刚刚|刚才|去了|买了|看了|玩了|遇到|做了)/, replies: [
+            '{q}——听起来很有意思，然后呢？', '嗯嗯，{q}，后来怎么样了？'
+        ] }
+    ];
+
+    /* ---------------- 文本工具 ---------------- */
+    function stripPunct(s) {
+        return String(s == null ? '' : s).replace(/[\s\u3000，。！？、；：""''「」『』（）()【】\[\]{}.,!?;:'"~～…·\-—_*#@]/g, '');
+    }
+
+    function excerpt(text) {
+        var t = String(text || '').replace(/\s+/g, ' ').trim();
+        if (t.length > 14) t = t.slice(0, 14) + '…';
+        return t;
+    }
+
+    function fill(tpl, userText) {
+        return String(tpl).replace(/\{q\}/g, excerpt(userText));
+    }
+
+    function bigrams(s) {
+        var m = {};
+        for (var i = 0; i < s.length - 1; i++) {
+            var g = s.substr(i, 2);
+            m[g] = (m[g] || 0) + 1;
+        }
+        return m;
+    }
+
+    /* 自定义回复库过滤（沿用原逻辑：分组禁用 / 单项屏蔽） */
+    function getReplyPool() {
+        try {
+            var disabled = new Set();
+            try {
+                var raw = localStorage.getItem('disabledReplyItems');
+                if (raw) JSON.parse(raw).forEach(function (x) { disabled.add(x); });
+            } catch (e) {}
+            var disabledGroupItems = new Set();
+            (window.customReplyGroups || []).forEach(function (g) {
+                if (g && g.disabled && Array.isArray(g.items)) {
+                    g.items.forEach(function (it) { disabledGroupItems.add(it); });
+                }
+            });
+            var list = (typeof customReplies !== 'undefined' && customReplies) ? customReplies : [];
+            return list.filter(function (r) {
+                return r && !disabled.has(r) && !disabledGroupItems.has(r);
+            }).map(function (r) { return String(r).trim(); }).filter(Boolean);
+        } catch (e) {
+            try { return (customReplies || []).slice(); } catch (e2) { return []; }
+        }
+    }
+
+    /* 从自定义库里找语义相近的一条（相似度不够就不硬用） */
+    function bestMatch(userText, pool, minScore) {
+        if (!pool || !pool.length) return null;
+        var u = stripPunct(userText);
+        if (!u) return null;
+        var ub = bigrams(u);
+        var bestScore = 0, best = [];
+        var limit = Math.min(pool.length, 800);
+        for (var i = 0; i < limit; i++) {
+            var it = pool[i];
+            var st = stripPunct(it);
+            if (!st) continue;
+            var ib = bigrams(st), sc = 0;
+            for (var g in ib) { if (ub[g]) sc += Math.min(ub[g], ib[g]); }
+            if (st.length >= 2 && u.indexOf(st) >= 0) sc += 2;
+            if (u.length >= 2 && st.indexOf(u) >= 0) sc += 2;
+            if (sc > bestScore) { bestScore = sc; best = [it]; }
+            else if (sc === bestScore && sc > 0) best.push(it);
+        }
+        if (bestScore >= minScore && best.length) return best[Math.floor(Math.random() * best.length)];
+        return null;
+    }
+
+    function matchedRule(userText) {
+        if (!userText) return null;
+        for (var i = 0; i < CHAT_RULES.length; i++) {
+            if (CHAT_RULES[i].re.test(userText)) return CHAT_RULES[i];
+        }
+        return null;
+    }
+
+    /* 去掉虚词后按“实词重合度”做中等强度匹配（规则没命中时才用） */
+    var STOP_CHARS = /[的了啊呀吗呢吧哦嗯我你他她它是在有就也都很太不和跟这那个要去来想又还会能只把被给让]/g;
+
+    function contentChars(s) {
+        var m = {};
+        String(s).replace(STOP_CHARS, '').split('').forEach(function (c) {
+            if (/[\u4e00-\u9fa5A-Za-z0-9]/.test(c)) m[c] = 1;
+        });
+        return m;
+    }
+
+    function moderateMatch(userText, pool) {
+        if (!pool || !pool.length) return null;
+        var u = String(userText || '');
+        if (!u) return null;
+        var uc = contentChars(u);
+        var bestScore = 0, best = [];
+        var limit = Math.min(pool.length, 800);
+        for (var i = 0; i < limit; i++) {
+            var it = pool[i];
+            var ic = contentChars(it), sc = 0;
+            for (var k in uc) if (ic[k]) sc++;
+            if (sc > bestScore) { bestScore = sc; best = [it]; }
+            else if (sc === bestScore && sc > 0) best.push(it);
+        }
+        if (bestScore >= 3 && best.length) return best[Math.floor(Math.random() * best.length)];
+        return null;
+    }
+
+    var recentSent = [];
+
+    function oneReply(userText, used) {
+        var pool = getReplyPool();
+        var text = '';
+        if (userText) {
+            var strong = bestMatch(userText, pool, 2);
+            if (strong && used.indexOf(strong) < 0) text = strong;
+            if (!text) {
+                var rule = matchedRule(userText);
+                if (rule) {
+                    var all = rule.replies.map(function (t) { return fill(t, userText); });
+                    var cands = all.filter(function (t) { return used.indexOf(t) < 0; });
+                    if (!cands.length) cands = all;
+                    if (cands.length) text = cands[Math.floor(Math.random() * cands.length)];
+                }
+            }
+            if (!text) {
+                var moderate = moderateMatch(userText, pool);
+                if (moderate && used.indexOf(moderate) < 0) text = moderate;
+            }
+            if (!text) {
+                var fbAll = FALLBACKS.map(function (t) { return fill(t, userText); });
+                var fb = fbAll.filter(function (t) { return used.indexOf(t) < 0; });
+                if (!fb.length) fb = fbAll;
+                text = fb[Math.floor(Math.random() * fb.length)];
+            }
+        }
+        if (!text) {
+            var rest = pool.filter(function (t) { return used.indexOf(t) < 0; });
+            if (rest.length) text = rest[Math.floor(Math.random() * rest.length)];
+        }
+        if (!text) text = '我在听呢，你接着说。';
+        recentSent.push(text);
+        if (recentSent.length > 12) recentSent.shift();
+        return text;
+    }
+
+    /* ---------------- 接管回复逻辑 ---------------- */
+    function smartSimulateReply() {
+        if (typeof settings === 'undefined' || !settings) return;
+        if (typeof messages === 'undefined' || !messages) return;
+        if (typeof addMessage !== 'function') return;
+
+        function showTyping() {
+            try {
+                if (!settings.typingIndicatorEnabled) return;
+                var tiWrapper = document.getElementById('typing-indicator-wrapper');
+                var tiLabel = document.getElementById('typing-indicator-label');
+                var tiAvatar = document.getElementById('typing-indicator-avatar');
+                if (tiLabel) tiLabel.textContent = (settings.partnerName || '对方') + ' 正在输入';
+                if (tiWrapper) {
+                    if (typeof positionTypingIndicator === 'function') positionTypingIndicator();
+                    tiWrapper.style.display = 'block';
+                }
+                if (tiAvatar && DOMElements && DOMElements.partner && DOMElements.partner.avatar) {
+                    var partnerImg = DOMElements.partner.avatar.querySelector('img');
+                    tiAvatar.innerHTML = partnerImg ? '<img src="' + partnerImg.src + '">' : '<i class="fas fa-user"></i>';
+                }
+                if (DOMElements && DOMElements.chatContainer) {
+                    DOMElements.chatContainer.scrollTop = DOMElements.chatContainer.scrollHeight;
+                }
+            } catch (e) {}
+        }
+
+        function hideTyping() {
+            try {
+                if (window._typingIndicatorAutoHideTimer) {
+                    clearTimeout(window._typingIndicatorAutoHideTimer);
+                    window._typingIndicatorAutoHideTimer = null;
+                }
+            } catch (e) {}
+            var _tiW = document.getElementById('typing-indicator-wrapper');
+            if (_tiW) {
+                var _tiInner = _tiW.querySelector('.typing-indicator');
+                if (_tiInner) {
+                    _tiInner.classList.add('hiding');
+                    setTimeout(function () {
+                        _tiW.style.display = 'none';
+                        if (_tiInner) _tiInner.classList.remove('hiding');
+                    }, 240);
+                } else {
+                    _tiW.style.display = 'none';
+                }
+            }
+        }
+
+        /* 已读回执 */
+        var changed = false;
+        messages.forEach(function (msg) {
+            if (msg.sender === 'user' && msg.status !== 'read') { msg.status = 'read'; changed = true; }
+        });
+        if (changed) {
+            try {
+                if (typeof _updateReadReceiptsDOM === 'function') _updateReadReceiptsDOM();
+                if (typeof throttledSaveData === 'function') throttledSaveData();
+            } catch (e) {}
+        }
+
+        /* 人格切换（沿用原逻辑） */
+        try {
+            if (typeof partnerPersonas !== 'undefined' && partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
+                var nextPersona = partnerPersonas[Math.floor(Math.random() * partnerPersonas.length)];
+                settings.partnerName = nextPersona.name;
+                if (DOMElements.partner && DOMElements.partner.name) DOMElements.partner.name.textContent = nextPersona.name;
+                if (nextPersona.avatar) {
+                    if (typeof updateAvatar === 'function') updateAvatar(DOMElements.partner.avatar, nextPersona.avatar);
+                    try { localforage.setItem(getStorageKey('partnerAvatar'), nextPersona.avatar); } catch (e) {}
+                }
+                if (typeof throttledSaveData === 'function') throttledSaveData();
+            }
+        } catch (e) {}
+
+        /* 低概率拍一拍（沿用原逻辑） */
+        if (Math.random() < 0.03 && typeof window._triggerPartnerPoke === 'function') {
+            window._triggerPartnerPoke();
+            return;
+        }
+
+        /* 最近一条用户消息作为语境 */
+        var lastUser = null;
+        var userMsgs = messages.filter(function (m) { return m.sender === 'user' && m.text; });
+        if (userMsgs.length) lastUser = userMsgs[userMsgs.length - 1];
+        var userText = lastUser ? lastUser.text : '';
+
+        var replyCount = Math.random() < 0.75 ? 1 : (Math.random() < 0.95 ? 2 : 3);
+        var roundUsed = [];
+        var texts = [];
+        for (var i = 0; i < replyCount; i++) {
+            var t = oneReply(userText, recentSent.concat(roundUsed));
+            roundUsed.push(t);
+            texts.push(t);
+        }
+
+        showTyping();
+
+        var dmin = Number(settings.replyDelayMin) || 3000;
+        var dmax = Number(settings.replyDelayMax) || 7000;
+        if (dmax < dmin) dmax = dmin;
+        var delay = 0;
+
+        texts.forEach(function (replyText, idx) {
+            var delayRange = dmax - dmin;
+            delay += dmin + Math.random() * delayRange;
+            setTimeout(function () {
+                try {
+                    // 按自定义人设调整语气
+                    var baseText = (typeof window.cxApplyPersonaTone === 'function')
+                        ? window.cxApplyPersonaTone(replyText) : replyText;
+                    var finalText = baseText;
+                    var separateEmoji = null;
+                    var customEmojisList = (typeof customEmojis !== 'undefined' && customEmojis) ? customEmojis : [];
+                    if (customEmojisList.length && Math.random() < 0.2) {
+                        var emoji = customEmojisList[Math.floor(Math.random() * customEmojisList.length)];
+                        if (settings.emojiMixEnabled !== false) {
+                            finalText = Math.random() < 0.5 ? emoji + ' ' + baseText : baseText + ' ' + emoji;
+                        } else separateEmoji = emoji;
+                    }
+                    addMessage({
+                        id: Date.now() + idx,
+                        sender: settings.partnerName || '对方',
+                        text: finalText,
+                        timestamp: new Date(),
+                        status: 'received',
+                        favorited: false,
+                        note: null,
+                        replyTo: (idx === 0 && lastUser && Math.random() < 0.75)
+                            ? { id: lastUser.id, text: lastUser.text, sender: lastUser.sender } : null,
+                        type: 'normal'
+                    });
+                    if (typeof window._sendPartnerNotification === 'function') {
+                        window._sendPartnerNotification(settings.partnerName || '对方', finalText);
+                    }
+                    if (typeof playSound === 'function') playSound('message');
+
+                    /* 表情包（沿用原逻辑） */
+                    var stickerPool = [];
+                    if (typeof stickerLibrary !== 'undefined' && stickerLibrary) {
+                        try {
+                            var dis = new Set();
+                            var rawSt = localStorage.getItem('disabledStickerItems');
+                            if (rawSt) JSON.parse(rawSt).forEach(function (x) { dis.add(x); });
+                            stickerPool = stickerLibrary.filter(function (s) { return !dis.has(s); });
+                        } catch (e) {}
+                    }
+                    if (stickerPool.length && Math.random() < 0.15 && idx === texts.length - 1) {
+                        setTimeout(function () {
+                            var randomSticker = stickerPool[Math.floor(Math.random() * stickerPool.length)];
+                            addMessage({
+                                id: Date.now() + idx + 2000, sender: settings.partnerName || '对方',
+                                text: '', timestamp: new Date(), image: randomSticker,
+                                status: 'received', favorited: false, note: null, type: 'normal'
+                            });
+                            if (typeof playSound === 'function') playSound('message');
+                            if (typeof window._sendPartnerNotification === 'function') {
+                                window._sendPartnerNotification(settings.partnerName || '对方', '[表情]');
+                            }
+                        }, 400 + Math.random() * 600);
+                    }
+
+                    if (separateEmoji) {
+                        setTimeout(function () {
+                            addMessage({
+                                id: Date.now() + idx + 1000,
+                                sender: settings.partnerName || '对方',
+                                text: separateEmoji,
+                                timestamp: new Date(),
+                                status: 'received',
+                                favorited: false,
+                                note: null,
+                                type: 'normal'
+                            });
+                            if (typeof playSound === 'function') playSound('message');
+                        }, 300 + Math.random() * 400);
+                    }
+
+                    if (idx === texts.length - 1) hideTyping();
+                } catch (e) {
+                    console.error('[smartReply] 出错:', e);
+                    try { hideTyping(); } catch (e2) {}
+                }
+            }, delay);
+        });
+    }
+
+    /* 暴露出来（同时供调试/测试） */
+    window.simulateReply = smartSimulateReply;
+    window.CXSmartReply = { simulateReply: smartSimulateReply, oneReply: oneReply, bestMatch: bestMatch };
+
+    /* ---------------- 进场 2 秒后的主动消息 ---------------- */
+    var PROACTIVE = {
+        morning: ['早呀，今天也要顺顺利利的。', '醒来啦？昨晚睡得好吗？', '早，新的一天也要好好照顾自己。'],
+        noon: ['中午啦，吃饭了吗？', '到午饭时间了，别饿着。', '记得好好吃午饭呀。'],
+        afternoon: ['下午好呀，今天过得怎么样？', '下午了，要不要歇一会儿？', '在忙吗？记得喝口水。'],
+        evening: ['你回来啦，今天累不累？', '晚上好呀，今天有发生什么好玩的事吗？', '忙完啦？来跟我说说话。'],
+        night: ['还没睡呀？我陪你待一会儿。', '这么晚还没睡，别熬太久了。', '夜深了，我在这儿陪你。']
+    };
+
+    function pickProactiveText() {
+        var h = new Date().getHours();
+        var pool;
+        if (h >= 5 && h < 11) pool = PROACTIVE.morning;
+        else if (h >= 11 && h < 14) pool = PROACTIVE.noon;
+        else if (h >= 14 && h < 18) pool = PROACTIVE.afternoon;
+        else if (h >= 18 && h < 23) pool = PROACTIVE.evening;
+        else pool = PROACTIVE.night;
+
+        var last = '';
+        try { last = localStorage.getItem('cx_proactive_last') || ''; } catch (e) {}
+        var rest = pool.filter(function (t) { return t !== last; });
+        if (!rest.length) rest = pool;
+        var text = rest[Math.floor(Math.random() * rest.length)];
+        try { localStorage.setItem('cx_proactive_last', text); } catch (e) {}
+        return text;
+    }
+
+    var proactiveDone = false;
+
+    function sendProactiveMessage() {
+        try {
+            if (typeof settings === 'undefined' || !settings) return;
+            if (typeof addMessage !== 'function') return;
+            var text = pickProactiveText();
+            if (typeof window.cxApplyPersonaTone === 'function') {
+                text = window.cxApplyPersonaTone(text);
+            }
+            addMessage({
+                id: Date.now(),
+                sender: settings.partnerName || '对方',
+                text: text,
+                timestamp: new Date(),
+                status: 'received',
+                favorited: false,
+                note: null,
+                type: 'normal'
+            });
+            if (typeof window._sendPartnerNotification === 'function') {
+                window._sendPartnerNotification(settings.partnerName || '对方', text);
+            }
+            if (typeof playSound === 'function') playSound('message');
+        } catch (e) { console.warn('[cx-proactive]', e); }
+    }
+
+    function scheduleProactive() {
+        if (proactiveDone) return;
+        var startedAt = Date.now();
+        (function check() {
+            if (proactiveDone) return;
+            if (Date.now() - startedAt > 120000) return;
+            var splash = document.getElementById('splash-declaration');
+            var splashBlocking = !!(splash && splash.style.display !== 'none' && !splash.classList.contains('splash-fade-out'));
+            var welcome = document.getElementById('welcome-animation');
+            var welcomeBlocking = !!(welcome && welcome.style.display !== 'none' && !welcome.classList.contains('hidden'));
+            var hasChat = document.getElementById('chat-container') && typeof messages !== 'undefined';
+            if (splashBlocking || welcomeBlocking || !hasChat) {
+                setTimeout(check, 350);
+                return;
+            }
+            setTimeout(function () {
+                if (proactiveDone) return;
+                proactiveDone = true;
+                sendProactiveMessage();
+            }, 2000);
+        })();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', scheduleProactive);
+    } else {
+        scheduleProactive();
+    }
+})(window);
+
+/* ================================================================
+ *  自定义人设（语气 / 称呼）
+ * ---------------------------------------------------------------
+ *  入口：设置页「人设」卡片 + 高级功能「自定义人设」
+ *  预设：年上 / 年下 / 温柔 / 高冷 / 傲娇 / 阳光，也可写自定义描述
+ *  生效：聊天回复、进场主动消息、朋友圈自动评论
+ *  存储：settings.cxPersona（随设置一起保存，也会被全量备份带走）
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    var PRESETS = [
+        { id: 'none',      label: '默认', desc: '保持原本的语气' },
+        { id: 'nianshang', label: '年上', desc: '成熟稳重，会照顾你、叫你小朋友' },
+        { id: 'nianxia',   label: '年下', desc: '年轻粘人，爱叫你姐姐，语气活泼' },
+        { id: 'wenrou',    label: '温柔', desc: '轻声细语，语气软软的' },
+        { id: 'gaoleng',   label: '高冷', desc: '话少简短，不轻易表露情绪' },
+        { id: 'aojiao',    label: '傲娇', desc: '嘴上不承认，其实很在意你' },
+        { id: 'yangguang', label: '阳光', desc: '开朗积极，语气明亮' }
+    ];
+
+    function getSetting() {
+        try {
+            if (typeof settings !== 'undefined' && settings) {
+                if (!settings.cxPersona) {
+                    settings.cxPersona = { enabled: true, preset: 'none', custom: '' };
+                }
+                return settings.cxPersona;
+            }
+        } catch (e) {}
+        return { enabled: true, preset: 'none', custom: '' };
+    }
+
+    function inferPreset(text) {
+        if (/高冷|冷淡|寡言|少言|沉默/.test(text)) return 'gaoleng';
+        if (/傲娇/.test(text)) return 'aojiao';
+        if (/温柔|体贴|轻声/.test(text)) return 'wenrou';
+        if (/年下|弟弟|奶狗|粘人|年轻/.test(text)) return 'nianxia';
+        if (/年上|哥哥|成熟|稳重|大叔|宠/.test(text)) return 'nianshang';
+        if (/阳光|开朗|活泼|元气/.test(text)) return 'yangguang';
+        return 'none';
+    }
+
+    function current() {
+        var p = getSetting();
+        if (!p || p.enabled === false) return null;
+        var preset = p.preset || 'none';
+        var custom = String(p.custom || '').trim();
+        if (preset === 'none' && custom) preset = inferPreset(custom);
+        if (preset === 'none') return null;
+        return { preset: preset, custom: custom };
+    }
+
+    function applyTone(text) {
+        var p = current();
+        var s = String(text == null ? '' : text);
+        if (!p || !s) return s;
+        try {
+            if (p.preset === 'gaoleng') {
+                s = s.replace(/[♡✦❤💗💕]/g, '').replace(/[～~]/g, '').replace(/！+/g, '。');
+                // 只保留第一小句，话少
+                var parts = s.split(/[，,。！？!?；;]/).map(function (x) { return x.trim(); }).filter(Boolean);
+                if (parts.length) s = parts[0];
+                s = s.replace(/(呀|呢|啦|哦|嘛)(?=[。！？!?]|$)/g, '');
+                if (!/^嗯/.test(s) && Math.random() < 0.5) s = '嗯，' + s;
+                if (!/[。！？!?]$/.test(s)) s += '。';
+                return s;
+            }
+            if (p.preset === 'aojiao') {
+                if (Math.random() < 0.45 && !/^哼/.test(s)) s = '哼，' + s;
+                if (Math.random() < 0.3) s = s.replace(/[。]$/, '') + '……才不是特意关心你呢。';
+                return s;
+            }
+            if (p.preset === 'wenrou') {
+                s = s.replace(/！+/g, '～');
+                if (Math.random() < 0.35) s = s.replace(/。$/, '呀。');
+                if (Math.random() < 0.3) s = s.replace(/[。]$/, '') + ' ♡';
+                return s;
+            }
+            if (p.preset === 'nianshang') {
+                if (Math.random() < 0.55 && !/^(小朋友|乖)/.test(s)) s = '小朋友，' + s;
+                else if (Math.random() < 0.35) s = s.replace(/[。]$/, '') + '，乖。';
+                return s;
+            }
+            if (p.preset === 'nianxia') {
+                if (Math.random() < 0.5 && !/^姐姐/.test(s)) s = '姐姐，' + s;
+                s = s.replace(/。$/, '！');
+                if (Math.random() < 0.25) s = s.replace(/[！!]$/, '～');
+                return s;
+            }
+            if (p.preset === 'yangguang') {
+                s = s.replace(/。$/, '！');
+                if (Math.random() < 0.3) s += ' ☀️';
+                return s;
+            }
+        } catch (e) {}
+        return s;
+    }
+
+    /* ---------------- 界面 ---------------- */
+    var initialized = false;
+    var selected = 'none';
+
+    function injectStyle() {
+        if (document.getElementById('cx-persona-style')) return;
+        var style = document.createElement('style');
+        style.id = 'cx-persona-style';
+        style.textContent = '' +
+            '.cx-persona-wrap{padding:4px 2px 8px}' +
+            '.cx-persona-tip{font-size:12px;color:var(--text-secondary);line-height:1.6;margin:0 0 10px}' +
+            '.cx-persona-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px}' +
+            '.cx-persona-chip{padding:8px 14px;border-radius:18px;border:1px solid var(--border-color);background:var(--primary-bg);color:var(--text-secondary);font-size:12.5px;cursor:pointer;transition:.2s}' +
+            '.cx-persona-chip.active{background:var(--accent-color);color:#fff;border-color:var(--accent-color)}' +
+            '.cx-persona-desc-line{font-size:11.5px;color:var(--text-secondary);margin:0 0 10px;min-height:16px}' +
+            '.cx-persona-custom-label{font-size:12px;color:var(--text-secondary);margin-bottom:6px}' +
+            '.cx-persona-custom{width:100%;box-sizing:border-box;border:1px solid var(--border-color);border-radius:12px;padding:10px;font-size:13px;background:var(--primary-bg);color:var(--text-primary);resize:vertical;font-family:var(--font-family);min-height:66px}' +
+            '.cx-persona-enable{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-primary);margin-top:10px;cursor:pointer}' +
+            '.cx-persona-enable input{width:16px;height:16px;accent-color:var(--accent-color)}';
+        document.head.appendChild(style);
+    }
+
+    function renderChips() {
+        var wrap = document.getElementById('cx-persona-chips');
+        if (!wrap) return;
+        wrap.innerHTML = '';
+        PRESETS.forEach(function (p) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'cx-persona-chip' + (selected === p.id ? ' active' : '');
+            b.textContent = p.label;
+            b.setAttribute('data-id', p.id);
+            b.addEventListener('click', function () {
+                selected = p.id;
+                renderChips();
+            });
+            wrap.appendChild(b);
+        });
+        var hit = PRESETS.filter(function (x) { return x.id === selected; })[0];
+        var dl = document.getElementById('cx-persona-desc-line');
+        if (dl && hit) dl.textContent = hit.desc;
+    }
+
+    function buildModal() {
+        if (document.getElementById('cx-persona-modal')) return;
+        var modal = document.createElement('div');
+        modal.className = 'modal';
+        modal.id = 'cx-persona-modal';
+        modal.innerHTML = '' +
+            '<div class="modal-content">' +
+            '  <div class="modal-title"><i class="fas fa-user-tag"></i><span>自定义人设</span></div>' +
+            '  <div class="cx-persona-wrap">' +
+            '    <p class="cx-persona-tip">选一种人设后，梦角的说话语气会跟着变；也可以自己描述。</p>' +
+            '    <div class="cx-persona-chips" id="cx-persona-chips"></div>' +
+            '    <div class="cx-persona-desc-line" id="cx-persona-desc-line"></div>' +
+            '    <div class="cx-persona-custom-label">自定义描述（可选）</div>' +
+            '    <textarea id="cx-persona-custom" class="cx-persona-custom" rows="3" maxlength="120" placeholder="例如：三十岁的哥哥，沉稳温柔，话不多，会叫我小朋友"></textarea>' +
+            '    <label class="cx-persona-enable"><input type="checkbox" id="cx-persona-enabled"> 启用自定义人设</label>' +
+            '  </div>' +
+            '  <div class="modal-buttons">' +
+            '    <button class="modal-btn modal-btn-secondary" id="cx-persona-cancel">关闭</button>' +
+            '    <button class="modal-btn modal-btn-primary" id="cx-persona-save">保存</button>' +
+            '  </div>' +
+            '</div>';
+        document.body.appendChild(modal);
+
+        modal.querySelector('#cx-persona-cancel').addEventListener('click', close);
+        modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
+        modal.querySelector('#cx-persona-save').addEventListener('click', savePersona);
+    }
+
+    function open() {
+        if (!initialized) initPersona();
+        var p = getSetting();
+        selected = p.preset || 'none';
+        var customEl = document.getElementById('cx-persona-custom');
+        var enabledEl = document.getElementById('cx-persona-enabled');
+        if (customEl) customEl.value = p.custom || '';
+        if (enabledEl) enabledEl.checked = p.enabled !== false;
+        renderChips();
+        var modal = document.getElementById('cx-persona-modal');
+        if (typeof showModal === 'function') showModal(modal);
+        else modal.style.display = 'flex';
+    }
+
+    function close() {
+        var modal = document.getElementById('cx-persona-modal');
+        if (typeof hideModal === 'function') hideModal(modal);
+        else modal.style.display = 'none';
+    }
+
+    function savePersona() {
+        var customEl = document.getElementById('cx-persona-custom');
+        var enabledEl = document.getElementById('cx-persona-enabled');
+        var p = getSetting();
+        p.preset = selected || 'none';
+        p.custom = customEl ? customEl.value.trim() : '';
+        p.enabled = enabledEl ? !!enabledEl.checked : true;
+        if (p.preset === 'none' && !p.custom) p.enabled = false;
+        try {
+            if (typeof throttledSaveData === 'function') throttledSaveData();
+            else if (typeof saveData === 'function') saveData();
+        } catch (e) {}
+        close();
+        if (typeof showNotification === 'function') showNotification('人设已保存 ✦', 'success');
+    }
+
+    function addMenuEntry() {
+        var list = document.querySelector('#advanced-modal .settings-item-list');
+        if (list && !document.getElementById('persona-function')) {
+            var item = document.createElement('div');
+            item.className = 'settings-item';
+            item.id = 'persona-function';
+            item.innerHTML = '<i class="fas fa-user-tag"></i><span>自定义人设</span>';
+            item.addEventListener('click', function () { open(); });
+            list.appendChild(item);
+        }
+        var grid = document.querySelector('#settings-modal .settings-grid');
+        if (grid && !document.getElementById('persona-settings')) {
+            var card = document.createElement('div');
+            card.className = 'settings-card';
+            card.id = 'persona-settings';
+            card.innerHTML = '<i class="fas fa-user-tag"></i><span>人设</span>';
+            card.addEventListener('click', function () { open(); });
+            grid.appendChild(card);
+        }
+    }
+
+    function initPersona() {
+        if (initialized) return;
+        injectStyle();
+        buildModal();
+        addMenuEntry();
+        initialized = true;
+    }
+
+    function bootstrap() {
+        var tries = 0;
+        var timer = setInterval(function () {
+            if (document.getElementById('advanced-modal')) { clearInterval(timer); initPersona(); }
+            else if (++tries > 60) clearInterval(timer);
+        }, 100);
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bootstrap);
+    } else {
+        bootstrap();
+    }
+
+    /* 供其它模块调用 */
+    global.cxApplyPersonaTone = applyTone;
+    global.CXPersona = { open: open, close: close, tone: applyTone, current: current, presets: PRESETS };
 })(window);
