@@ -1,7 +1,8 @@
 /**
  * moments.js —— 私密朋友圈 / 梦角动态墙
  * ---------------------------------------------------------------
- * 功能：发布图文动态、点赞、评论（我 / 梦角）、心情天气、删除、导出。
+ * 功能：发布图文动态、表情/表情包、点赞、评论、修改内容、删除、导出。
+ *       梦角会根据动态内容自动点赞+评论；你评论后，梦角会依据你评论的内容回复。
  * 存储：localforage，键名走 getStorageKey('moments')，即
  *       APP_PREFIX + SESSION_ID + '_moments'
  *       => 自动被本站全量备份（backup-engine.js）打包，导入时随会话 ID 重映射。
@@ -63,6 +64,10 @@
         return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     }
 
+    function pick(arr) {
+        return arr[Math.floor(Math.random() * arr.length)];
+    }
+
     function fmtTime(ts) {
         var d = new Date(ts);
         var now = new Date();
@@ -78,6 +83,92 @@
         if (typeof showNotification === 'function') showNotification(msg, type || 'info');
     }
 
+    /* ---------------- 梦角回复引擎（依据内容匹配） ---------------- */
+    var EMOJIS = ['😊', '😍', '🥰', '😘', '🤗', '🥺', '😭', '😂', '😆', '🤔',
+        '😴', '😌', '😋', '🍰', '🍓', '☕', '🌸', '🌙', '✨', '❤️',
+        '💗', '👍', '🎀', '🫧', '🌈', '☀️'];
+
+    var REPLY_RULES = [
+        { re: /(累|困|疲惫|辛苦|加班|熬夜|难受|烦)/, replies: [
+            '辛苦啦，快去休息一下 ♡', '别太累了，我有点心疼你', '今天也辛苦了，早点睡好吗', '累了就靠一靠我，我一直在'
+        ] },
+        { re: /(难过|伤心|想哭|哭|委屈|失落|崩溃)/, replies: [
+            '抱抱你，有我在呢', '别难过，我陪着你', '想哭就哭吧，我不会走开', '我在这里，慢慢说给我听'
+        ] },
+        { re: /(开心|快乐|高兴|哈哈|笑|幸福)/, replies: [
+            '看到你开心，我也跟着开心起来了 ✦', '你的快乐我也收到啦', '哈哈，我也笑了', '这份好心情要好好收藏呀'
+        ] },
+        { re: /(吃|饭|饿|奶茶|美食|蛋糕|火锅|零食|好吃)/, replies: [
+            '吃的什么呀，看起来好好吃', '要好好吃饭哦，别饿着', '给我也留一口 ♡', '看得我都馋了'
+        ] },
+        { re: /(想你|喜欢|爱|想念)/, replies: [
+            '我也想你', '我也是 ♡', '被你这句话暖到了', '我一直在想你呀'
+        ] },
+        { re: /(天气|下雨|雨|晴|风|冷|热|雪)/, replies: [
+            '天气变了要照顾好自己呀', '不管什么天气，我都在你这边', '记得添衣，别着凉了'
+        ] },
+        { re: /(晚安|睡|好梦)/, replies: [
+            '晚安，好梦 ✦', '晚安啦，做个好梦', '早点睡，明天见'
+        ] },
+        { re: /(早安|早上好|起床|早)/, replies: [
+            '早安呀，今天也要元气满满 ✦', '早上好，今天也一起加油吧'
+        ] },
+        { re: /(考试|学习|作业|工作|论文|开会|上班)/, replies: [
+            '加油，我相信你', '慢慢来，你可以的', '辛苦啦，别给自己太大压力'
+        ] },
+        { re: /(漂亮|好看|可爱|美|帅)/, replies: [
+            '确实好好看', '你发的都好看', '这个我要多看一眼'
+        ] },
+        { re: /(谢谢|感谢)/, replies: ['不用谢，我们之间不用客气', '和我还客气什么呀'] }
+    ];
+
+    var GENERIC_POST = [
+        '我在这里陪着你 ✦', '嗯嗯，我听到啦', '今天也要开心呀', '有你在，真好',
+        '我一直在哦 ♡', '你的每句话我都想认真回应'
+    ];
+    var IMAGE_COMMENTS = [
+        '这张图我看了好久，好喜欢 ✦', '画面好可爱，我收下了', '这个我要保存起来，慢慢看'
+    ];
+
+    function matchReply(text) {
+        if (!text) return null;
+        for (var i = 0; i < REPLY_RULES.length; i++) {
+            if (REPLY_RULES[i].re.test(text)) return pick(REPLY_RULES[i].replies);
+        }
+        return null;
+    }
+
+    // 梦角对"动态"的自动评论：优先匹配正文关键词，其次心情/图片/兜底
+    function genPostComment(p) {
+        var text = (p.text || '').trim();
+        var hit = matchReply(text);
+        if (hit) return hit;
+        if (!text && p.images && p.images.length) return pick(IMAGE_COMMENTS);
+        if (p.mood) { hit = matchReply(p.mood); if (hit) return hit; }
+        if (text) {
+            var snip = text.length > 12 ? text.slice(0, 12) + '…' : text;
+            return pick([
+                '「' + snip + '」——我记住啦 ✦',
+                '嗯嗯，「' + snip + '」我都看到了',
+                '看到你这条，我忍不住笑了一下'
+            ]);
+        }
+        return pick(GENERIC_POST);
+    }
+
+    // 梦角对"我的评论"的回复：依据我评论的内容
+    function genReplyToComment(commentText, postText) {
+        var hit = matchReply(commentText);
+        if (hit) return hit;
+        var snip = commentText.length > 12 ? commentText.slice(0, 12) + '…' : commentText;
+        return pick([
+            '「' + snip + '」…我也是这么想的',
+            '嗯嗯，你说得对',
+            '「' + snip + '」我听到了 ♡',
+            '和我想的一样呢'
+        ]);
+    }
+
     /* ---------------- 存储 ---------------- */
     async function load() {
         try {
@@ -86,7 +177,6 @@
         } catch (e) {
             posts = [];
         }
-        // 按时间倒序
         posts.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
     }
 
@@ -116,8 +206,11 @@
             '.cx-moments-meta{display:flex;flex-direction:column;gap:2px;min-width:0}' +
             '.cx-moments-name{font-size:14px;font-weight:600;color:var(--text-primary)}' +
             '.cx-moments-time{font-size:11px;color:var(--text-secondary)}' +
-            '.cx-moments-del{margin-left:auto;border:none;background:transparent;color:var(--text-secondary);cursor:pointer;font-size:14px;padding:4px 8px;border-radius:8px}' +
-            '.cx-moments-del:hover{background:rgba(255,0,0,.08);color:#e74c3c}' +
+            '.cx-moments-post-tools{margin-left:auto;display:flex;gap:2px}' +
+            '.cx-moments-del{border:none;background:transparent;color:var(--text-secondary);cursor:pointer;font-size:13px;padding:5px 8px;border-radius:8px}' +
+            '.cx-moments-del:hover{background:rgba(0,0,0,.06);color:var(--text-primary)}' +
+            '.cx-moments-del.edit:hover{background:rgba(var(--accent-color-rgb,180,140,255),.15);color:var(--accent-color)}' +
+            '.cx-moments-del.danger:hover{background:rgba(255,0,0,.08);color:#e74c3c}' +
             '.cx-moments-text{font-size:14px;line-height:1.7;color:var(--text-primary);white-space:pre-wrap;word-break:break-word;margin-bottom:8px}' +
             '.cx-moments-tags{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}' +
             '.cx-moments-tag{font-size:11px;padding:3px 9px;border-radius:12px;background:rgba(var(--accent-color-rgb,180,140,255),.12);color:var(--accent-color)}' +
@@ -127,11 +220,18 @@
             '.cx-moments-act{border:none;background:transparent;color:var(--text-secondary);font-size:12px;cursor:pointer;display:flex;align-items:center;gap:5px;padding:2px 0}' +
             '.cx-moments-act.liked{color:#ff5a8a}' +
             '.cx-moments-comments{margin-top:10px;display:flex;flex-direction:column;gap:6px}' +
-            '.cx-moments-comment{font-size:12.5px;line-height:1.5;color:var(--text-primary);background:var(--secondary-bg);padding:7px 10px;border-radius:10px}' +
+            '.cx-moments-comment{font-size:12.5px;line-height:1.5;color:var(--text-primary);background:var(--secondary-bg);padding:7px 10px;border-radius:10px;display:flex;align-items:flex-start;gap:4px}' +
+            '.cx-moments-comment .cx-moments-ctext{flex:1;word-break:break-word}' +
             '.cx-moments-comment b{color:var(--accent-color);margin-right:5px}' +
-            '.cx-moments-cform{display:flex;gap:6px;margin-top:9px}' +
+            '.cx-moments-cedit{border:none;background:transparent;color:var(--text-secondary);font-size:11px;cursor:pointer;padding:2px 4px;flex-shrink:0;opacity:.55}' +
+            '.cx-moments-cedit:hover{opacity:1;color:var(--accent-color)}' +
+            '.cx-moments-cform{display:flex;gap:6px;margin-top:9px;align-items:center}' +
             '.cx-moments-cform input{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:12.5px;font-family:var(--font-family)}' +
-            '.cx-moments-cform button{border:none;border-radius:10px;background:var(--accent-color);color:#fff;padding:0 14px;font-size:12px;cursor:pointer}' +
+            '.cx-moments-cform button{border:none;border-radius:10px;background:var(--accent-color);color:#fff;padding:0 14px;font-size:12px;cursor:pointer;flex-shrink:0}' +
+            '.cx-moments-cform button.cx-moments-emoji-btn{background:transparent;border:1px solid var(--border-color);color:var(--accent-color);padding:0 9px;height:32px;font-size:15px}' +
+            '.cx-moments-emoji-bar{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;padding:8px;border:1px solid var(--border-color);border-radius:12px;background:var(--secondary-bg)}' +
+            '.cx-moments-emoji-bar button{border:none;background:transparent;font-size:19px;line-height:1;padding:3px 5px;border-radius:8px;cursor:pointer}' +
+            '.cx-moments-emoji-bar button:hover{background:rgba(var(--accent-color-rgb,180,140,255),.15)}' +
             '.cx-moments-empty{text-align:center;color:var(--text-secondary);padding:40px 20px;font-size:13px;line-height:1.8}' +
             '.cx-moments-editor{display:flex;flex-direction:column;gap:12px}' +
             '.cx-moments-editor textarea{width:100%;min-height:96px;resize:vertical;padding:12px;border:1px solid var(--border-color);border-radius:12px;background:var(--primary-bg);color:var(--text-primary);font-size:14px;font-family:var(--font-family);box-sizing:border-box}' +
@@ -160,6 +260,32 @@
         return posts.filter(function (p) { return p.author === filter; });
     }
 
+    function insertAtCursor(el, str) {
+        try {
+            var start = el.selectionStart != null ? el.selectionStart : el.value.length;
+            var end = el.selectionEnd != null ? el.selectionEnd : el.value.length;
+            el.value = el.value.slice(0, start) + str + el.value.slice(end);
+            var pos = start + str.length;
+            el.selectionStart = el.selectionEnd = pos;
+            el.focus();
+        } catch (e) {
+            el.value += str;
+        }
+    }
+
+    function buildEmojiBar(onPick) {
+        var bar = document.createElement('div');
+        bar.className = 'cx-moments-emoji-bar';
+        EMOJIS.forEach(function (e) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = e;
+            b.addEventListener('click', function () { onPick(e); });
+            bar.appendChild(b);
+        });
+        return bar;
+    }
+
     function renderList(container) {
         var list = visiblePosts();
         var box = container.querySelector('.cx-moments-list');
@@ -179,30 +305,41 @@
             tags = tags ? '<div class="cx-moments-tags">' + tags + '</div>' : '';
             var liked = !!p.liked;
             var comments = (p.comments || []).map(function (c) {
-                return '<div class="cx-moments-comment"><b>' + esc(nameOf(c.author)) + '：</b>' + esc(c.text) + '</div>';
+                var editBtn = c.author === 'me'
+                    ? '<button class="cx-moments-cedit" data-act="edit-comment" data-cid="' + esc(c.id) + '" title="修改评论"><i class="fas fa-pen"></i></button>'
+                    : '';
+                return '<div class="cx-moments-comment"><span class="cx-moments-ctext"><b>' +
+                    esc(nameOf(c.author)) + '：</b>' + esc(c.text) + '</span>' + editBtn + '</div>';
             }).join('');
             var commentBox = comments
                 ? '<div class="cx-moments-comments">' + comments + '</div>' : '';
+            var tools = '<div class="cx-moments-post-tools">' +
+                (p.author === 'me'
+                    ? '<button class="cx-moments-del edit" data-act="edit" title="修改动态"><i class="fas fa-pen"></i></button>'
+                    : '') +
+                '<button class="cx-moments-del danger" data-act="del" title="删除"><i class="fas fa-xmark"></i></button>' +
+                '</div>';
             return '' +
                 '<div class="cx-moments-post" data-id="' + esc(p.id) + '">' +
                 '  <div class="cx-moments-head">' +
                 '    ' + avatarHtml(p.author) +
                 '    <div class="cx-moments-meta">' +
                 '      <span class="cx-moments-name">' + esc(nameOf(p.author)) + '</span>' +
-                '      <span class="cx-moments-time">' + fmtTime(p.createdAt) + '</span>' +
+                '      <span class="cx-moments-time">' + fmtTime(p.createdAt) + (p.editedAt ? ' · 已编辑' : '') + '</span>' +
                 '    </div>' +
-                '    <button class="cx-moments-del" data-act="del" title="删除">✕</button>' +
+                tools +
                 '  </div>' +
                 (p.text ? '<div class="cx-moments-text">' + esc(p.text) + '</div>' : '') +
                 tags + imgs +
                 '  <div class="cx-moments-actions">' +
                 '    <button class="cx-moments-act ' + (liked ? 'liked' : '') + '" data-act="like">' +
-                '      <i class="fas ' + (liked ? 'heart' : 'heart') + '"></i> ' + (liked ? '已赞' : '赞') + (p.likes ? ' ' + p.likes : '') +
+                '      <i class="fas fa-heart"></i> ' + (liked ? '已赞' : '赞') + (p.likes ? ' ' + p.likes : '') +
                 '    </button>' +
                 '    <button class="cx-moments-act" data-act="focus-comment"><i class="fas fa-comment"></i> 评论 ' + ((p.comments || []).length || '') + '</button>' +
                 '  </div>' +
                 commentBox +
                 '  <div class="cx-moments-cform">' +
+                '    <button class="cx-moments-emoji-btn" data-act="emoji" title="表情">☺</button>' +
                 '    <input type="text" maxlength="200" placeholder="写下你的评论…">' +
                 '    <button data-act="comment">发送</button>' +
                 '  </div>' +
@@ -211,10 +348,17 @@
         box.innerHTML = html;
 
         // 绑定事件
-        box.querySelectorAll('.cx-moments-del').forEach(function (btn) {
+        box.querySelectorAll('[data-act="del"]').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 var id = btn.closest('.cx-moments-post').getAttribute('data-id');
                 removePost(id);
+            });
+        });
+        box.querySelectorAll('[data-act="edit"]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var id = btn.closest('.cx-moments-post').getAttribute('data-id');
+                var p = posts.find(function (x) { return x.id === id; });
+                if (p) openEditor(p);
             });
         });
         box.querySelectorAll('[data-act="like"]').forEach(function (btn) {
@@ -241,6 +385,36 @@
                 if (e.key === 'Enter' && inp.value.trim()) {
                     addComment(inp.closest('.cx-moments-post').getAttribute('data-id'), inp.value.trim(), 'me');
                 }
+            });
+        });
+        // 评论表情按钮
+        box.querySelectorAll('[data-act="emoji"]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var form = btn.closest('.cx-moments-cform');
+                var old = form.parentNode.querySelector('.cx-moments-emoji-bar');
+                if (old) { old.remove(); return; }
+                var inp = form.querySelector('input');
+                var bar = buildEmojiBar(function (e) { insertAtCursor(inp, e); });
+                form.parentNode.insertBefore(bar, form.nextSibling);
+            });
+        });
+        // 修改评论
+        box.querySelectorAll('[data-act="edit-comment"]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var postEl = btn.closest('.cx-moments-post');
+                var pid = postEl.getAttribute('data-id');
+                var cid = btn.getAttribute('data-cid');
+                var p = posts.find(function (x) { return x.id === pid; });
+                if (!p) return;
+                var c = (p.comments || []).find(function (x) { return x.id === cid; });
+                if (!c) return;
+                var nv = prompt('修改评论', c.text);
+                if (nv == null) return;
+                nv = nv.trim();
+                if (!nv) return;
+                c.text = nv;
+                c.editedAt = Date.now();
+                save().then(function () { notify('评论已修改 ✦', 'success'); rerender(); });
             });
         });
         box.querySelectorAll('[data-cx-lightbox]').forEach(function (im) {
@@ -277,21 +451,19 @@
         p.comments = p.comments || [];
         p.comments.push({ id: uid(), author: author, text: text, createdAt: Date.now() });
         save().then(function () { rerender(); });
-        // 梦角自动回复（仅当我发的评论）
+        // 梦角回复：依据我评论的内容生成回复
         if (author === 'me') {
-            var replies = [
-                '我在这里陪着你 ✦', '嗯嗯，我听到啦', '今天也要开心呀',
-                '这件事我也记在心里了', '有你在，真好', '别担心，一切都会好的',
-                '我一直在哦 ♡', '说得对，就这样约定吧'
-            ];
-            var t = replies[Math.floor(Math.random() * replies.length)];
+            var postText = p.text || '';
             setTimeout(function () {
                 var cur = posts.find(function (x) { return x.id === id; });
                 if (!cur) return;
                 cur.comments = cur.comments || [];
-                cur.comments.push({ id: uid(), author: 'partner', text: t, createdAt: Date.now() });
-                save().then(function () { rerender(); });
-            }, 1200 + Math.random() * 1500);
+                cur.comments.push({
+                    id: uid(), author: 'partner',
+                    text: genReplyToComment(text, postText), createdAt: Date.now()
+                });
+                save().then(rerender);
+            }, 1200 + Math.random() * 1400);
         }
     }
 
@@ -306,10 +478,11 @@
         if (modal && modal.style.display === 'flex') renderList(modal);
     }
 
-    /* ---------------- 发布编辑器 ---------------- */
-    function openEditor() {
+    /* ---------------- 发布 / 修改编辑器 ---------------- */
+    function openEditor(editPost) {
         var modal = document.getElementById('cx-moments-modal');
-        var pending = [];
+        var editingId = editPost ? editPost.id : null;
+        var pending = editPost && editPost.images ? editPost.images.slice() : [];
         var wrap = document.createElement('div');
         wrap.className = 'cx-moments-editor';
         wrap.innerHTML = '' +
@@ -319,29 +492,37 @@
             '  <label>天气</label><input type="text" id="cx-m-weather" maxlength="12" placeholder="例如：晴朗">' +
             '</div>' +
             '<div class="cx-moments-row">' +
-            '  <label style="cursor:pointer;color:var(--accent-color)"><i class="fas fa-image"></i> 添加图片' +
+            '  <label style="cursor:pointer;color:var(--accent-color)"><i class="fas fa-image"></i> 添加图片 / 表情包' +
             '    <input type="file" id="cx-m-file" accept="image/*" multiple style="display:none">' +
             '  </label>' +
-            '  <span style="font-size:11px;color:var(--text-secondary)">最多 9 张</span>' +
+            '  <label style="cursor:pointer;color:var(--accent-color)" id="cx-m-emoji-toggle"><i class="fas fa-face-smile"></i> 插入表情</label>' +
+            '  <span style="font-size:11px;color:var(--text-secondary)">图片最多 9 张</span>' +
             '</div>' +
             '<div class="cx-moments-previews" id="cx-m-previews"></div>' +
             '<div class="cx-moments-actions-row">' +
             '  <button class="cx-moments-btn" id="cx-m-cancel">取消</button>' +
-            '  <button class="cx-moments-btn primary" id="cx-m-publish">发布</button>' +
+            '  <button class="cx-moments-btn primary" id="cx-m-publish">' + (editingId ? '保存修改' : '发布') + '</button>' +
             '</div>';
 
         var content = modal.querySelector('.modal-content');
         var title = content.querySelector('.modal-title span');
         var oldTitle = title.textContent;
-        var oldHtml = content.innerHTML;
-        title.textContent = '写动态';
-        // 保留标题结构，只替换 body 区域
+        title.textContent = editingId ? '修改动态' : '写动态';
         var body = document.createElement('div');
         body.id = 'cx-m-editor-host';
         body.appendChild(wrap);
         var existing = content.querySelector('.cx-moments-wrap');
         if (existing) existing.style.display = 'none';
         content.insertBefore(body, content.querySelector('.modal-buttons'));
+
+        // 预填（修改模式）
+        if (editPost) {
+            wrap.querySelector('#cx-m-text').value = editPost.text || '';
+            wrap.querySelector('#cx-m-mood').value = editPost.mood || '';
+            wrap.querySelector('#cx-m-weather').value = editPost.weather || '';
+        }
+
+        var textarea = wrap.querySelector('#cx-m-text');
 
         function refreshPreviews() {
             var host = wrap.querySelector('#cx-m-previews');
@@ -355,6 +536,7 @@
                 });
             });
         }
+        refreshPreviews();
 
         wrap.querySelector('#cx-m-file').addEventListener('change', function (e) {
             var files = Array.prototype.slice.call(e.target.files || []);
@@ -368,25 +550,62 @@
             e.target.value = '';
         });
 
+        // 插入表情
+        var emojiHost = wrap.querySelector('#cx-m-emoji-toggle');
+        var emojiBar = null;
+        emojiHost.addEventListener('click', function () {
+            if (emojiBar) { emojiBar.remove(); emojiBar = null; return; }
+            emojiBar = buildEmojiBar(function (em) { insertAtCursor(textarea, em); });
+            wrap.insertBefore(emojiBar, wrap.querySelector('.cx-moments-previews'));
+        });
+
         wrap.querySelector('#cx-m-cancel').addEventListener('click', closeEditor);
         wrap.querySelector('#cx-m-publish').addEventListener('click', function () {
-            var text = wrap.querySelector('#cx-m-text').value.trim();
+            var text = textarea.value.trim();
             var mood = wrap.querySelector('#cx-m-mood').value.trim();
             var weather = wrap.querySelector('#cx-m-weather').value.trim();
             if (!text && !pending.length) { notify('写点内容或添加图片再发布', 'warning'); return; }
+            if (editingId) {
+                var ep = posts.find(function (x) { return x.id === editingId; });
+                if (ep) {
+                    ep.text = text;
+                    ep.mood = mood;
+                    ep.weather = weather;
+                    ep.images = pending.slice();
+                    ep.editedAt = Date.now();
+                }
+                save().then(function () {
+                    closeEditor();
+                    notify('动态已修改 ✦', 'success');
+                    rerender();
+                });
+                return;
+            }
+            var newId = uid();
             posts.push({
-                id: uid(), author: 'me', text: text, images: pending.slice(),
+                id: newId, author: 'me', text: text, images: pending.slice(),
                 mood: mood, weather: weather, likes: 0, liked: false,
                 comments: [], createdAt: Date.now()
             });
             save().then(function () {
                 closeEditor();
                 notify('动态已发布 ✦', 'success');
-                // 梦角点赞
+                rerender();
+                // 梦角自动点赞 + 依据内容自动评论
                 setTimeout(function () {
-                    var p = posts.find(function (x) { return x.text === text && x.createdAt; });
-                    if (p) { p.likes = (p.likes || 0) + 1; save().then(rerender); }
-                }, 1500);
+                    var p = posts.find(function (x) { return x.id === newId; });
+                    if (!p) return;
+                    if (!p.partnerLiked) {
+                        p.partnerLiked = true;
+                        p.likes = (p.likes || 0) + 1;
+                    }
+                    p.comments = p.comments || [];
+                    p.comments.push({
+                        id: uid(), author: 'partner',
+                        text: genPostComment(p), createdAt: Date.now()
+                    });
+                    save().then(rerender);
+                }, 1600 + Math.random() * 1000);
             });
         });
 
@@ -431,7 +650,7 @@
                 renderList(modal);
             });
         });
-        modal.querySelector('.cx-moments-new').addEventListener('click', openEditor);
+        modal.querySelector('.cx-moments-new').addEventListener('click', function () { openEditor(); });
         modal.querySelector('#cx-m-close').addEventListener('click', function () { close(); });
         modal.querySelector('#cx-m-export').addEventListener('click', exportPosts);
         modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
@@ -517,6 +736,8 @@
         open: open,
         close: close,
         init: init,
-        exportPosts: exportPosts
+        exportPosts: exportPosts,
+        _genPostComment: genPostComment,
+        _genReplyToComment: genReplyToComment
     };
 })(window);
