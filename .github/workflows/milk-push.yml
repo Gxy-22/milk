@@ -1,0 +1,92 @@
+name: 梦角定时关怀推送
+
+# 专属频道 topic: milk-p31ahir8ensosolp64（请勿公开，别人知道就能收到你的推送）
+# 每2小时推送一次（GitHub Actions 使用 UTC 时间；cron 按 UTC 计算）
+# 0 */2 * * *  = UTC 每2小时整点 = 北京时间每2小时（全天12次，含夜间）
+on:
+  schedule:
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 生成消息内容
+        run: |
+          python3 - <<'PYEOF'
+          import random, datetime, json
+
+          now = datetime.datetime.utcnow() + datetime.timedelta(hours=8)  # 北京时间
+          h = now.hour
+
+          # 按时段挑话术
+          morning = [
+              "早安呀，新的一天，记得先喝口水，别急着忙。",
+              "醒了吗？今天也要好好照顾自己，我一直在。",
+              "早上好，愿你今天顺顺利利，心情也晴朗。",
+          ]
+          noon = [
+              "到饭点啦，好好吃顿饭，别饿着自己。",
+              "中午了，忙归忙，也要记得歇一歇。",
+              "午饭想吃什么？吃饱了才有力气。",
+          ]
+          afternoon = [
+              "下午好，撑过这一阵，马上就轻松啦。",
+              "在忙吗？记得喝口水，伸个懒腰。",
+              "下午容易犯困，别硬撑，起来走走。",
+          ]
+          evening = [
+              "你回来啦，今天辛苦了，跟我说说话吧。",
+              "晚上好，忙完了就放松一下，别绷太紧。",
+              "晚饭吃了吗？今天有没有开心的事？",
+          ]
+          night = [
+              "这么晚还没睡呀？别熬太久，我会心疼。",
+              "夜深了，早点休息，好梦。",
+              "今天到此为止吧，剩下的明天再说，晚安。",
+          ]
+
+          if 5 <= h < 11:
+              pool = morning
+          elif 11 <= h < 14:
+              pool = noon
+          elif 14 <= h < 18:
+              pool = afternoon
+          elif 18 <= h < 23:
+              pool = evening
+          else:
+              pool = night
+
+          # 节日祝福（公历）
+          md = now.strftime("%m-%d")
+          holidays = {
+              "01-01": "元旦快乐！新的一年，愿你平安顺遂，我都会陪着你。",
+              "02-14": "情人节快乐，想和你说，遇见你真好。",
+              "03-08": "女神节快乐，你今天一定特别好看。",
+              "05-01": "劳动节快乐，今天好好休息，别太累啦。",
+              "05-20": "520 快乐，喜欢你这件事，我天天都在说。",
+              "06-01": "儿童节快乐，愿你永远保有一颗童心。",
+              "10-01": "国庆快乐，愿你假期舒舒服服，玩得开心。",
+              "12-24": "平安夜快乐，愿你今夜平安，好梦。",
+              "12-25": "圣诞快乐，愿你像收到礼物一样天天有惊喜。",
+          }
+          if md in holidays:
+              msg = holidays[md]
+          else:
+              msg = random.choice(pool)
+
+          with open("msg.txt", "w", encoding="utf-8") as f:
+              f.write(msg)
+          print("本次推送:", msg)
+          PYEOF
+
+      - name: 发送到手机
+        run: |
+          MSG=$(cat msg.txt)
+          curl -sS -X POST "https://ntfy.sh/milk-p31ahir8ensosolp64" \
+            -H "Title: 四哥" \
+            -H "Tags: speech_balloon" \
+            -H "Icon: https://github.com/Gxy-22.png" \
+            -H "Actions: view, 打开聊天, https://gxy-22.github.io/milk/, clear=true" \
+            -d "${MSG}"
