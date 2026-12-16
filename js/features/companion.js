@@ -1,0 +1,1114 @@
+/**
+ * companion.js —— 陪伴模式（学习 / 睡觉 / 玩耍）+ 动态小人 + 消息改写重发
+ * ------------------------------------------------------------------------
+ * 本批（核心）功能：
+ *   1) 设置里新增「陪伴模式」入口，打开后有三个标签：学习 / 睡觉 / 玩耍。
+ *      睡觉、玩耍本批先占位（显示"即将上线"），学习完整可用。
+ *   2) 学习：输入任务 + 时长 → 倒计时；可进入专注锁屏。
+ *      锁屏：时间（多种时钟样式）、背景（预设/上传/随机）、励志句、动态小人（点一下说一句）。
+ *      结束学习可上传图片 + 心得 + 心情 → 记录；统计学习占比 + 周/月/年报告。
+ *   3) 动态小人：上传图片当形象，CSS 3D 视差晃动（立体感），平时缩在角落，点一下蹦出来说励志句；
+ *      可设置在聊天时显示、在学习锁屏上显示。
+ *   4) 励志句：内置优美诗意句库（先直接给一句），可自定义。
+ *   5) 消息改写重发：梦角发的消息可点「改写」，改文字后重新发出。
+ *
+ * 存储：settings.cxCompanion = { buddy, quotes, lock, study } → 随全量备份保存。
+ * 依赖：settings / saveData / showModal / hideModal / showNotification / addMessage / renderMessages / messages
+ */
+(function (global) {
+    'use strict';
+
+    var KEY = 'cxCompanion';
+    var initialized = false;
+
+    /* ==================== 数据 ==================== */
+    function defaults() {
+        return {
+            buddy: {
+                image: '',           // 上传的人物图片 dataURL
+                scale: 1,            // 大小倍率 0.6~1.6
+                float3d: true,       // 立体晃动
+                inChat: true,        // 聊天时显示
+                onLock: true,        // 锁屏上显示
+                collapsed: true      // 平时缩起来
+            },
+            quotes: {
+                custom: [],          // 自定义励志句
+                useCustomOnly: false // 只用自定义
+            },
+            lock: {
+                clockStyle: 'digital', // digital / analog / classic / minimal
+                bgMode: 'preset',      // preset / upload
+                preset: 'aurora',      // 背景预设 key
+                images: [],            // 上传的锁屏背景 dataURL[]
+                random: true,          // 随机切换背景
+                showQuote: true
+            },
+            study: {
+                sessions: [],        // { id, task, minutes, ts, mood, note, images:[] }
+                lastGoal: 25,
+                showBuddy: true
+            }
+        };
+    }
+
+    function cfg() {
+        try {
+            if (typeof settings === 'undefined' || !settings) return null;
+            if (!settings[KEY]) settings[KEY] = defaults();
+            var c = settings[KEY];
+            var d = defaults();
+            ['buddy', 'quotes', 'lock', 'study'].forEach(function (k) {
+                if (!c[k] || typeof c[k] !== 'object') c[k] = d[k];
+                else Object.keys(d[k]).forEach(function (kk) {
+                    if (c[k][kk] === undefined) c[k][kk] = d[k][kk];
+                });
+            });
+            if (!Array.isArray(c.study.sessions)) c.study.sessions = [];
+            if (!Array.isArray(c.quotes.custom)) c.quotes.custom = [];
+            if (!Array.isArray(c.lock.images)) c.lock.images = [];
+            return c;
+        } catch (e) { return null; }
+    }
+
+    function save() {
+        try {
+            if (typeof saveData === 'function') {
+                var p = saveData();
+                if (p && typeof p.catch === 'function') p.catch(function () {});
+            }
+        } catch (e) {}
+    }
+    function notify(msg, type) {
+        try { if (typeof showNotification === 'function') showNotification(msg, type || 'success'); } catch (e) {}
+    }
+    function partnerName() {
+        try { return (typeof settings !== 'undefined' && settings.partnerName) ? settings.partnerName : '梦角'; }
+        catch (e) { return '梦角'; }
+    }
+    function myName() {
+        try { return (typeof settings !== 'undefined' && settings.myName) ? settings.myName : '我'; }
+        catch (e) { return '我'; }
+    }
+    function rand(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    /* ==================== 励志句库（优美诗意） ==================== */
+    var QUOTES = [
+        '愿你遍历山河，仍觉人间值得。',
+        '星光不问赶路人，时光不负有心人。',
+        '且将新火试新茶，诗酒趁年华。',
+        '山高路远，看世界，也找自己。',
+        '你且慢行，风景都在路上。',
+        '凡是过往，皆为序章。',
+        '愿你走出半生，归来仍是少年。',
+        '长风破浪会有时，直挂云帆济沧海。',
+        '心有山海，静而无边。',
+        '慢慢来，比较快。',
+        '把每一个平凡的日子，过成诗。',
+        '你落下的每一笔，都是在为未来铺路。',
+        '不负光阴，不负自己。',
+        '风物长宜放眼量。',
+        '愿你手中有剑，心中有光。',
+        '静待花开，也要记得浇水。',
+        '今天的努力，是明天的伏笔。',
+        '万物皆有裂痕，那是光照进来的地方。',
+        '不急不躁，步步生莲。',
+        '你想要的，岁月都会给你。',
+        '以梦为马，不负韶华。',
+        '且停且忘且随风，且行且看且从容。',
+        '路虽远，行则将至；事虽难，做则必成。',
+        '星光不问赶路人，岁月不负有心人。',
+        '愿你在冷铁卷刃前，得以窥见天光。',
+        '认真的人，最好看。',
+        '每一次专注，都是和自己好好相处。',
+        '种一棵树最好的时间是十年前，其次是现在。',
+        '你比想象中更靠近答案。',
+        '愿你所愿，终能实现；愿你所行，终有回响。',
+        '沉住气，慢慢来，答案在路上。',
+        '你认真生活的样子，真的很美。',
+        '心中有光，何惧路长。',
+        '把今天过好，就是对未来最好的交代。',
+        '一以贯之的努力，不得懈怠的人生。'
+    ];
+
+    function allQuotes() {
+        var c = cfg();
+        if (!c) return QUOTES.slice();
+        var custom = (c.quotes.custom || []).filter(function (s) { return String(s).trim(); });
+        if (c.quotes.useCustomOnly && custom.length) return custom;
+        if (custom.length) return QUOTES.concat(custom);
+        return QUOTES.slice();
+    }
+    function pickQuote() { return rand(allQuotes()) || '愿你遍历山河，仍觉人间值得。'; }
+
+    /* ==================== 样式 ==================== */
+    function injectStyle() {
+        if (document.getElementById('cx-companion-style')) return;
+        var st = document.createElement('style');
+        st.id = 'cx-companion-style';
+        st.textContent = [
+            '.cx-cm-mask{position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px)}',
+            '.cx-cm-panel{width:100%;max-width:460px;max-height:88vh;overflow-y:auto;background:linear-gradient(160deg,#1b2340,#0e1430);border:1px solid rgba(255,255,255,.12);border-radius:22px;color:#fff;box-shadow:0 24px 80px rgba(0,0,0,.6);padding:18px}',
+            '.cx-cm-panel::-webkit-scrollbar{width:5px}.cx-cm-panel::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:4px}',
+            '.cx-cm-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}',
+            '.cx-cm-hd h3{margin:0;font-size:18px;font-weight:800;letter-spacing:.5px}',
+            '.cx-cm-x{width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;font-size:18px;cursor:pointer;line-height:1}',
+            '.cx-cm-tabs{display:flex;gap:6px;background:rgba(255,255,255,.06);padding:5px;border-radius:14px;margin-bottom:16px}',
+            '.cx-cm-tab{flex:1;padding:9px 4px;text-align:center;font-size:14px;border-radius:10px;cursor:pointer;color:rgba(255,255,255,.65);transition:.2s}',
+            '.cx-cm-tab.on{background:linear-gradient(135deg,#7c6cff,#5a8dff);color:#fff;font-weight:700;box-shadow:0 6px 18px rgba(124,108,255,.4)}',
+            '.cx-cm-sec{display:none}.cx-cm-sec.on{display:block;animation:cxcmFade .3s ease}',
+            '@keyframes cxcmFade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
+            '.cx-cm-card{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09);border-radius:14px;padding:14px;margin-bottom:12px}',
+            '.cx-cm-card h4{margin:0 0 10px;font-size:14px;font-weight:700;color:#cfd6ff;display:flex;align-items:center;gap:6px}',
+            '.cx-cm-row{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}',
+            '.cx-cm-row:last-child{margin-bottom:0}',
+            '.cx-cm-row label{font-size:12px;color:rgba(255,255,255,.7);min-width:52px}',
+            '.cx-cm-inp,.cx-cm-sel,.cx-cm-ta{flex:1;min-width:0;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:9px;color:#fff;padding:9px 10px;font-size:13px;outline:none;font-family:inherit}',
+            '.cx-cm-ta{width:100%;resize:vertical;min-height:64px;line-height:1.6}',
+            '.cx-cm-inp:focus,.cx-cm-sel:focus,.cx-cm-ta:focus{border-color:#8b7cff}',
+            '.cx-cm-inp::placeholder,.cx-cm-ta::placeholder{color:rgba(255,255,255,.32)}',
+            '.cx-cm-sel option{background:#1b2340;color:#fff}',
+            '.cx-cm-btn{padding:9px 14px;border:none;border-radius:10px;background:linear-gradient(135deg,#7c6cff,#5a8dff);color:#fff;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}',
+            '.cx-cm-btn:active{transform:scale(.97)}',
+            '.cx-cm-btn.ghost{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16)}',
+            '.cx-cm-btn.sm{padding:6px 10px;font-size:12px}',
+            '.cx-cm-btn.danger{background:linear-gradient(135deg,#ff6a8a,#ff4d6d)}',
+            '.cx-cm-btn.block{width:100%}',
+            '.cx-cm-hint{font-size:11px;color:rgba(255,255,255,.45);line-height:1.6;margin-top:6px}',
+            /* 开关 */
+            '.cx-cm-sw{position:relative;width:42px;height:24px;border-radius:20px;background:rgba(255,255,255,.18);cursor:pointer;transition:.2s;flex:none}',
+            '.cx-cm-sw.on{background:linear-gradient(135deg,#7c6cff,#5a8dff)}',
+            '.cx-cm-sw:after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}',
+            '.cx-cm-sw.on:after{left:21px}',
+            /* 学习计时显示 */
+            '.cx-cm-timer{text-align:center;padding:14px 0 6px}',
+            '.cx-cm-timer .num{font-size:52px;font-weight:800;letter-spacing:2px;font-variant-numeric:tabular-nums;background:linear-gradient(135deg,#fff,#a9b4ff);-webkit-background-clip:text;-webkit-text-fill-color:transparent}',
+            '.cx-cm-timer .task{font-size:13px;color:rgba(255,255,255,.6);margin-top:2px}',
+            '.cx-cm-bar{height:7px;border-radius:6px;background:rgba(255,255,255,.1);overflow:hidden;margin:10px 0}',
+            '.cx-cm-bar>i{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,#7c6cff,#5a8dff);width:0;transition:width .4s}',
+            /* 记录列表 */
+            '.cx-cm-sess{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.07)}',
+            '.cx-cm-sess:last-child{border-bottom:none}',
+            '.cx-cm-sess .ic{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,#7c6cff,#5a8dff);display:flex;align-items:center;justify-content:center;font-size:17px;flex:none}',
+            '.cx-cm-sess .info{flex:1;min-width:0}',
+            '.cx-cm-sess .info b{font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.cx-cm-sess .info span{font-size:11px;color:rgba(255,255,255,.5)}',
+            '.cx-cm-sess .mins{font-size:15px;font-weight:800;color:#cfd6ff;flex:none;align-self:center}',
+            '.cx-cm-empty{text-align:center;color:rgba(255,255,255,.4);font-size:12px;padding:18px 0}',
+            /* 报告图表 */
+            '.cx-cm-chart{display:flex;align-items:flex-end;gap:4px;height:120px;padding:6px 0;margin-top:8px}',
+            '.cx-cm-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}',
+            '.cx-cm-col .b{width:100%;max-width:22px;border-radius:5px 5px 0 0;background:linear-gradient(180deg,#8b7cff,#5a8dff);min-height:2px;position:relative;transition:height .4s}',
+            '.cx-cm-col .lb{font-size:9px;color:rgba(255,255,255,.45);white-space:nowrap}',
+            '.cx-cm-stat{display:flex;gap:8px;margin:6px 0 2px}',
+            '.cx-cm-stat>div{flex:1;background:rgba(255,255,255,.06);border-radius:10px;padding:10px;text-align:center}',
+            '.cx-cm-stat b{display:block;font-size:20px;color:#cfd6ff}',
+            '.cx-cm-stat span{font-size:11px;color:rgba(255,255,255,.5)}',
+            /* 背景预设缩略 */
+            '.cx-cm-bgs{display:flex;gap:8px;flex-wrap:wrap}',
+            '.cx-cm-bg{width:52px;height:40px;border-radius:9px;cursor:pointer;border:2px solid transparent;position:relative;overflow:hidden}',
+            '.cx-cm-bg.sel{border-color:#8b7cff;box-shadow:0 0 0 2px rgba(139,124,255,.3)}',
+            /* 图片缩略 */
+            '.cx-cm-thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}',
+            '.cx-cm-thumb{width:52px;height:52px;border-radius:9px;object-fit:cover;position:relative;border:1px solid rgba(255,255,255,.15)}',
+            '.cx-cm-thumb .rm{position:absolute;top:-5px;right:-5px;width:17px;height:17px;border-radius:50%;background:#ff4d6d;color:#fff;font-size:12px;line-height:17px;text-align:center;cursor:pointer}',
+            /* 动态小人（聊天） */
+            '#cx-cm-buddy{position:fixed;z-index:500;right:14px;bottom:96px;width:96px;height:120px;pointer-events:auto;transition:transform .35s cubic-bezier(.34,1.56,.64,1),opacity .3s;cursor:pointer;transform-style:preserve-3d}',
+            '#cx-cm-buddy.small{transform:scale(.5);opacity:.55;right:2px;bottom:80px}',
+            '#cx-cm-buddy .bd-img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 10px 14px rgba(0,0,0,.4));will-change:transform}',
+            '#cx-cm-buddy.float .bd-img{animation:cxcmFloat 3.2s ease-in-out infinite}',
+            '@keyframes cxcmFloat{0%,100%{transform:translateY(0) rotateX(6deg) rotateY(-4deg)}50%{transform:translateY(-9px) rotateX(-6deg) rotateY(5deg)}}',
+            '#cx-cm-buddy .bd-say{position:absolute;bottom:calc(100% + 6px);right:0;width:190px;background:rgba(20,26,50,.96);border:1px solid rgba(255,255,255,.18);border-radius:14px;padding:10px 12px;font-size:12px;line-height:1.6;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.5);display:none;pointer-events:none}',
+            '#cx-cm-buddy .bd-say.show{display:block;animation:cxcmPop .25s ease}',
+            '@keyframes cxcmPop{from{opacity:0;transform:scale(.8) translateY(6px)}to{opacity:1;transform:none}}',
+            /* 锁屏 */
+            '#cx-cm-lock{position:fixed;inset:0;z-index:100005;display:none;overflow:hidden;background:#05070f;color:#fff}',
+            '#cx-cm-lock.on{display:block}',
+            '#cx-cm-lock .lk-bg{position:absolute;inset:0;background-size:cover;background-position:center;transition:background-image .6s}',
+            '#cx-cm-lock .lk-veil{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.28),rgba(0,0,0,.55))}',
+            '#cx-cm-lock .lk-body{position:relative;z-index:2;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center}',
+            '#cx-cm-lock .lk-date{font-size:15px;opacity:.85;letter-spacing:2px;margin-bottom:6px}',
+            '#cx-cm-lock .lk-clock{font-size:76px;font-weight:200;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:2px;text-shadow:0 6px 30px rgba(0,0,0,.4)}',
+            '#cx-cm-lock .lk-clock.analog{width:170px;height:170px;border:3px solid rgba(255,255,255,.7);border-radius:50%;position:relative;font-size:0;margin:0 auto}',
+            '#cx-cm-lock .lk-clock.analog .hd{position:absolute;left:50%;top:50%;width:3px;background:#fff;transform-origin:50% 100%;border-radius:3px}',
+            '#cx-cm-lock .lk-clock.analog .hh{height:52px;margin-left:-1.5px;margin-top:-52px}',
+            '#cx-cm-lock .lk-clock.analog .mm{height:72px;width:2px;margin-left:-1px;margin-top:-72px;opacity:.9}',
+            '#cx-cm-lock .lk-clock.analog .ss{height:80px;width:1px;margin-left:-.5px;margin-top:-80px;background:#ff6a8a}',
+            '#cx-cm-lock .lk-clock.analog .dot{position:absolute;left:50%;top:50%;width:10px;height:10px;border-radius:50%;background:#fff;transform:translate(-50%,-50%)}',
+            '#cx-cm-lock .lk-clock.classic{font-weight:700;font-size:60px}',
+            '#cx-cm-lock .lk-clock.minimal{font-weight:300;letter-spacing:5px}',
+            '#cx-cm-lock .lk-task{margin-top:18px;font-size:13px;opacity:.8;background:rgba(0,0,0,.25);padding:7px 16px;border-radius:20px}',
+            '#cx-cm-lock .lk-quote{margin-top:26px;max-width:340px;font-size:17px;line-height:1.9;font-weight:300;text-shadow:0 2px 12px rgba(0,0,0,.6)}',
+            '#cx-cm-lock .lk-buddy{position:absolute;right:18px;bottom:80px;width:110px;height:130px;cursor:pointer;z-index:3}',
+            '#cx-cm-lock .lk-buddy img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 8px 16px rgba(0,0,0,.5));animation:cxcmFloat 3.4s ease-in-out infinite}',
+            '#cx-cm-lock .lk-buddy .bd-say{position:absolute;bottom:calc(100% + 4px);right:0;width:200px;background:rgba(20,26,50,.96);border:1px solid rgba(255,255,255,.18);border-radius:14px;padding:10px 12px;font-size:12px;line-height:1.6;display:none;pointer-events:none}',
+            '#cx-cm-lock .lk-buddy .bd-say.show{display:block;animation:cxcmPop .25s ease}',
+            '#cx-cm-lock .lk-exit{position:absolute;top:18px;right:18px;z-index:4;padding:9px 16px;border-radius:20px;border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.3);color:#fff;font-size:13px;cursor:pointer;backdrop-filter:blur(6px)}',
+            '#cx-cm-lock .lk-tip{position:absolute;left:0;right:0;bottom:18px;z-index:3;font-size:11px;opacity:.55}',
+            /* 消息改写按钮 */
+            '.cx-cm-editbtn{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.42);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:.5;transition:.15s;z-index:5}',
+            '.message-wrapper.received:hover .cx-cm-editbtn,.cx-cm-editbtn.show{opacity:1}',
+            /* 编辑弹窗 */
+            '#cx-cm-editmask{position:fixed;inset:0;z-index:100010;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px)}',
+            '#cx-cm-editmask.on{display:flex}',
+            '#cx-cm-editmask .eb{width:100%;max-width:400px;background:linear-gradient(160deg,#1b2340,#0e1430);border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:18px;color:#fff}',
+            '#cx-cm-editmask .eb h3{margin:0 0 12px;font-size:16px}',
+            '#cx-cm-editmask .eb textarea{width:100%;min-height:110px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);border-radius:10px;color:#fff;padding:11px;font-size:14px;line-height:1.6;resize:vertical;outline:none;font-family:inherit}',
+            '#cx-cm-editmask .eb .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}',
+            /* 占位页 */
+            '.cx-cm-soon{text-align:center;padding:34px 10px;color:rgba(255,255,255,.6)}',
+            '.cx-cm-soon .em{font-size:52px;margin-bottom:10px}',
+            '.cx-cm-soon h4{color:#fff;margin:0 0 6px;font-size:16px}',
+            '.cx-cm-soon p{font-size:12px;line-height:1.7;margin:0}',
+            '@media(max-width:380px){.cx-cm-timer .num{font-size:44px}#cx-cm-lock .lk-clock{font-size:60px}}'
+        ].join('');
+        document.head.appendChild(st);
+    }
+
+    global.__CXCM_STYLE_READY = true;
+    // 导出内部工具供后续子模块使用
+    global.__CXCM = {
+        KEY: KEY, cfg: cfg, save: save, notify: notify, partnerName: partnerName,
+        myName: myName, rand: rand, esc: esc, QUOTES: QUOTES, allQuotes: allQuotes,
+        pickQuote: pickQuote, injectStyle: injectStyle
+    };
+})(window);
+
+/* ==========================================================================
+ *  交互层（第二个 IIFE）：设置面板、动态小人、学习/锁屏/报告、消息改写
+ * ========================================================================== */
+(function (global) {
+    'use strict';
+    var C = global.__CXCM;
+    var cfg = C.cfg, save = C.save, notify = C.notify, rand = C.rand, esc = C.esc;
+    var pickQuote = C.pickQuote;
+
+    /* ---------------- 图片压缩 ---------------- */
+    function compressImage(file, cb, maxW, quality) {
+        maxW = maxW || 720; quality = quality || 0.72;
+        var reader = new FileReader();
+        reader.onload = function (e) {
+            var img = new Image();
+            img.onload = function () {
+                var w = img.width, h = img.height;
+                if (w > maxW) { h = Math.round(h * maxW / w); w = maxW; }
+                var cv = document.createElement('canvas');
+                cv.width = w; cv.height = h;
+                cv.getContext('2d').drawImage(img, 0, 0, w, h);
+                cb(cv.toDataURL('image/jpeg', quality));
+            };
+            img.onerror = function () { cb(e.target.result); };
+            img.src = e.target.result;
+        };
+        reader.onerror = function () { cb(''); };
+        reader.readAsDataURL(file);
+    }
+
+    /* ==================== 设置面板 UI ==================== */
+    var modal = null;
+
+    function buildModal() {
+        if (modal) return modal;
+        modal = document.createElement('div');
+        modal.className = 'cx-cm-mask';
+        modal.id = 'cx-cm-modal';
+        modal.innerHTML =
+            '<div class="cx-cm-panel">' +
+            '  <div class="cx-cm-hd"><h3>陪伴模式</h3><button class="cx-cm-x" data-close>×</button></div>' +
+            '  <div class="cx-cm-tabs">' +
+            '    <div class="cx-cm-tab on" data-tab="study">学习</div>' +
+            '    <div class="cx-cm-tab" data-tab="sleep">睡觉</div>' +
+            '    <div class="cx-cm-tab" data-tab="play">玩耍</div>' +
+            '  </div>' +
+
+            /* 学习 Tab */
+            '  <div class="cx-cm-sec on" data-sec="study">' +
+            '    <div class="cx-cm-card">' +
+            '      <h4>⏱ 开始一次专注</h4>' +
+            '      <div class="cx-cm-row"><label>任务</label><input class="cx-cm-inp" id="cxcm-task" placeholder="例如：背单词 / 写论文"></div>' +
+            '      <div class="cx-cm-row"><label>时长</label><input class="cx-cm-inp" id="cxcm-goal" type="number" min="1" max="600" value="25" style="max-width:90px"><span style="font-size:12px;opacity:.6">分钟</span>' +
+            '        <button class="cx-cm-btn sm" id="cxcm-preset" style="margin-left:auto">25 / 45 / 60</button></div>' +
+            '      <div class="cx-cm-timer" id="cxcm-timerbox" style="display:none">' +
+            '        <div class="num" id="cxcm-clock">25:00</div><div class="task" id="cxcm-tlabel"></div>' +
+            '        <div class="cx-cm-bar"><i id="cxcm-bar"></i></div>' +
+            '      </div>' +
+            '      <div class="cx-cm-row" style="margin-top:10px">' +
+            '        <button class="cx-cm-btn" id="cxcm-start">开始学习</button>' +
+            '        <button class="cx-cm-btn ghost" id="cxcm-lockbtn" style="display:none">进入专注锁屏</button>' +
+            '        <button class="cx-cm-btn ghost" id="cxcm-stop" style="display:none">结束并记录</button>' +
+            '      </div>' +
+            '      <div class="cx-cm-hint">开始后计时；到点会提示。也可随时进入锁屏专注，或提前结束记录。</div>' +
+            '    </div>' +
+
+            '    <div class="cx-cm-card">' +
+            '      <h4>🔒 专注锁屏设置</h4>' +
+            '      <div class="cx-cm-row"><label>时钟</label>' +
+            '        <select class="cx-cm-sel" id="cxcm-clockstyle">' +
+            '          <option value="digital">数字</option><option value="analog">指针</option>' +
+            '          <option value="classic">经典</option><option value="minimal">极简</option>' +
+            '        </select></div>' +
+            '      <div class="cx-cm-row"><label>背景</label>' +
+            '        <select class="cx-cm-sel" id="cxcm-bgmode"><option value="preset">预设</option><option value="upload">我的图片</option></select>' +
+            '        <button class="cx-cm-btn ghost sm" id="cxcm-bgshuffle" title="随机切换">🎲</button></div>' +
+            '      <div class="cx-cm-bgs" id="cxcm-bgs"></div>' +
+            '      <div class="cx-cm-row" style="margin-top:8px">' +
+            '        <button class="cx-cm-btn ghost sm" id="cxcm-bgup">＋上传背景</button>' +
+            '        <div class="cx-cm-sw on" id="cxcm-random" title="随机切换"></div><span style="font-size:11px;opacity:.6">随机</span>' +
+            '        <div class="cx-cm-sw on" id="cxcm-lockquote" title="显示励志句"></div><span style="font-size:11px;opacity:.6">励志句</span>' +
+            '      </div>' +
+            '      <div class="cx-cm-thumbs" id="cxcm-bgthumbs"></div>' +
+            '    </div>' +
+
+            '    <div class="cx-cm-card">' +
+            '      <h4>📊 学习报告</h4>' +
+            '      <div class="cx-cm-row">' +
+            '        <button class="cx-cm-btn sm" data-report="week">周</button>' +
+            '        <button class="cx-cm-btn ghost sm" data-report="month">月</button>' +
+            '        <button class="cx-cm-btn ghost sm" data-report="year">年</button>' +
+            '        <span id="cxcm-report-label" style="font-size:11px;opacity:.5;margin-left:auto"></span>' +
+            '      </div>' +
+            '      <div id="cxcm-report"></div>' +
+            '    </div>' +
+
+            '    <div class="cx-cm-card">' +
+            '      <h4>📚 学习记录 <span id="cxcm-sess-count" style="font-weight:400;opacity:.6"></span></h4>' +
+            '      <div id="cxcm-sessions"></div>' +
+            '    </div>' +
+            '  </div>' +
+
+            /* 睡觉 Tab（占位） */
+            '  <div class="cx-cm-sec" data-sec="sleep">' +
+            '    <div class="cx-cm-soon"><div class="em">😴</div><h4>睡觉记录 · 即将上线</h4>' +
+            '      <p>下一批会加入：睡眠时长与质量、入眠小曲（可选）、睡眠周/月/年报告。<br>先体验学习模式和动态小人吧～</p></div>' +
+            '  </div>' +
+
+            /* 玩耍 Tab（占位） */
+            '  <div class="cx-cm-sec" data-sec="play">' +
+            '    <div class="cx-cm-soon"><div class="em">🎮</div><h4>小游戏 · 即将上线</h4>' +
+            '      <p>下一批会加入：扫雷、划船等小游戏，卡住时动态小人会提示玩法。</p></div>' +
+            '  </div>' +
+
+            /* 动态小人 + 励志句（公用在各 tab 下方都能配，放底部公共区） */ +
+            '  <div class="cx-cm-card" style="margin-top:4px">' +
+            '    <h4>🧸 动态小人 & 励志句</h4>' +
+            '    <div class="cx-cm-row"><label>形象</label>' +
+            '      <button class="cx-cm-btn ghost sm" id="cxcm-buddyup">＋上传图片</button>' +
+            '      <button class="cx-cm-btn ghost sm" id="cxcm-buddyrm">移除</button></div>' +
+            '    <div class="cx-cm-thumbs" id="cxcm-buddythumb"></div>' +
+            '    <div class="cx-cm-row" style="margin-top:8px">' +
+            '      <div class="cx-cm-sw on" id="cxcm-bfloat"></div><span style="font-size:11px;opacity:.6">立体晃动</span>' +
+            '      <div class="cx-cm-sw on" id="cxcm-bchat"></div><span style="font-size:11px;opacity:.6">聊天显示</span>' +
+            '      <div class="cx-cm-sw on" id="cxcm-block"></div><span style="font-size:11px;opacity:.6">锁屏显示</span>' +
+            '    </div>' +
+            '    <div class="cx-cm-row"><label>大小</label><input type="range" id="cxcm-bscale" min="0.6" max="1.6" step="0.1" value="1" style="flex:1"></div>' +
+            '    <div style="border-top:1px solid rgba(255,255,255,.08);margin-top:10px;padding-top:10px">' +
+            '      <div class="cx-cm-row"><label>励志句</label><span style="font-size:11px;opacity:.6">先给你一句，不喜欢可在下面自定义</span></div>' +
+            '      <div id="cxcm-quote-now" style="font-size:13px;line-height:1.7;padding:8px 10px;background:rgba(255,255,255,.05);border-radius:9px;margin:6px 0"></div>' +
+            '      <div class="cx-cm-row"><button class="cx-cm-btn ghost sm" id="cxcm-quote-next">换一句</button>' +
+            '        <div class="cx-cm-sw" id="cxcm-onlycustom" title="只用自定义"></div><span style="font-size:11px;opacity:.6">只用我的</span></div>' +
+            '      <textarea class="cx-cm-ta" id="cxcm-customquotes" placeholder="每行一句自定义励志句，例如：\n今天也要元气满满呀\n慢慢来，比较快" style="margin-top:6px"></textarea>' +
+            '    </div>' +
+            '  </div>' +
+            '  <button class="cx-cm-btn block" id="cxcm-save" style="margin-top:2px">保存设置</button>' +
+            '</div>';
+        document.body.appendChild(modal);
+        bindModal();
+        return modal;
+    }
+
+    function open() {
+        C.injectStyle();
+        buildModal();
+        fillUI();
+        try { if (typeof showModal === 'function') showModal(modal); else modal.style.display = 'flex'; } catch (e) { modal.style.display = 'flex'; }
+    }
+    function close() {
+        try { if (typeof hideModal === 'function') hideModal(modal); else modal.style.display = 'none'; } catch (e) { modal.style.display = 'none'; }
+    }
+
+    /* ---------------- 设置入口 ---------------- */
+    function addMenuEntry() {
+        var list = document.querySelector('#advanced-modal .settings-item-list');
+        if (list && !document.getElementById('companion-function')) {
+            var item = document.createElement('div');
+            item.className = 'settings-item';
+            item.id = 'companion-function';
+            item.innerHTML = '<i class="fas fa-heart"></i><span>陪伴模式</span>';
+            item.addEventListener('click', open);
+            list.appendChild(item);
+        }
+        var grid = document.querySelector('#settings-modal .settings-grid');
+        if (grid && !document.getElementById('companion-settings')) {
+            var card = document.createElement('div');
+            card.className = 'settings-card';
+            card.id = 'companion-settings';
+            card.innerHTML = '<i class="fas fa-heart"></i><span>陪伴模式</span>';
+            card.addEventListener('click', open);
+            grid.appendChild(card);
+        }
+    }
+
+    /* ---------------- 填 UI ---------------- */
+    function fillUI() {
+        var c = cfg(); if (!c) return;
+        function set(id, v) { var e = document.getElementById(id); if (e) e.value = v; }
+        function sw(id, on) { var e = document.getElementById(id); if (e) e.classList.toggle('on', !!on); }
+        set('cxcm-goal', c.study.lastGoal || 25);
+        set('cxcm-clockstyle', c.lock.clockStyle);
+        set('cxcm-bgmode', c.lock.bgMode);
+        set('cxcm-bscale', c.buddy.scale || 1);
+        sw('cxcm-random', c.lock.random);
+        sw('cxcm-lockquote', c.lock.showQuote !== false);
+        sw('cxcm-bfloat', c.buddy.float3d);
+        sw('cxcm-bchat', c.buddy.inChat);
+        var bl = document.getElementById('cxcm-block'); if (bl) bl.classList.toggle('on', c.buddy.onLock);
+        sw('cxcm-onlycustom', c.quotes.useCustomOnly);
+        var cq = document.getElementById('cxcm-customquotes'); if (cq) cq.value = (c.quotes.custom || []).join('\n');
+        renderBgPresets();
+        renderBgThumbs();
+        renderBuddyThumb();
+        renderSessions();
+        renderReport('week');
+        showQuoteNow();
+    }
+
+    var BG_PRESETS = {
+        aurora: 'linear-gradient(160deg,#0f2027,#203a43,#2c5364)',
+        starry: 'linear-gradient(160deg,#020111,#1b1464,#4b2e83)',
+        sunset: 'linear-gradient(160deg,#ff7e5f,#feb47b,#ff6a88)',
+        mint: 'linear-gradient(160deg,#0ba360,#3cba92,#a8e063)',
+        gold: 'linear-gradient(160deg,#141e30,#243b55,#b8860b)',
+        sakura: 'linear-gradient(160deg,#ff9a9e,#fecfef,#ffc3a0)'
+    };
+    function renderBgPresets() {
+        var box = document.getElementById('cxcm-bgs'); if (!box) return;
+        var c = cfg(); box.innerHTML = '';
+        Object.keys(BG_PRESETS).forEach(function (k) {
+            var d = document.createElement('div');
+            d.className = 'cx-cm-bg' + ((c.lock.bgMode === 'preset' && c.lock.preset === k) ? ' sel' : '');
+            d.style.background = BG_PRESETS[k];
+            d.title = k;
+            d.addEventListener('click', function () {
+                var cc = cfg(); cc.lock.bgMode = 'preset'; cc.lock.preset = k; save();
+                renderBgPresets(); notify('背景已选');
+            });
+            box.appendChild(d);
+        });
+    }
+    function renderBgThumbs() {
+        var box = document.getElementById('cxcm-bgthumbs'); if (!box) return;
+        var c = cfg(); box.innerHTML = '';
+        (c.lock.images || []).forEach(function (data, i) {
+            var d = document.createElement('div');
+            d.className = 'cx-cm-thumb';
+            d.innerHTML = '<img src="' + data + '" style="width:100%;height:100%;object-fit:cover;border-radius:9px"><span class="rm">×</span>';
+            d.querySelector('.rm').addEventListener('click', function () {
+                var cc = cfg(); cc.lock.images.splice(i, 1); save(); renderBgThumbs();
+            });
+            box.appendChild(d);
+        });
+    }
+    function renderBuddyThumb() {
+        var box = document.getElementById('cxcm-buddythumb'); if (!box) return;
+        var c = cfg(); box.innerHTML = '';
+        if (c.buddy.image) {
+            var d = document.createElement('div');
+            d.className = 'cx-cm-thumb';
+            d.innerHTML = '<img src="' + c.buddy.image + '" style="width:100%;height:100%;object-fit:contain;border-radius:9px"><span class="rm">×</span>';
+            d.querySelector('.rm').addEventListener('click', function () {
+                var cc = cfg(); cc.buddy.image = ''; save(); renderBuddyThumb(); Buddy.mount();
+            });
+            box.appendChild(d);
+        }
+    }
+    function showQuoteNow() {
+        var e = document.getElementById('cxcm-quote-now');
+        if (e) e.textContent = '「' + pickQuote() + '」';
+    }
+
+    /* ---------------- 绑定面板事件 ---------------- */
+    function bindModal() {
+        modal.querySelector('[data-close]').addEventListener('click', close);
+        modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
+
+        modal.querySelectorAll('.cx-cm-tab').forEach(function (t) {
+            t.addEventListener('click', function () {
+                modal.querySelectorAll('.cx-cm-tab').forEach(function (x) { x.classList.remove('on'); });
+                modal.querySelectorAll('.cx-cm-sec').forEach(function (x) { x.classList.remove('on'); });
+                t.classList.add('on');
+                var sec = modal.querySelector('[data-sec="' + t.dataset.tab + '"]');
+                if (sec) sec.classList.add('on');
+            });
+        });
+
+        document.getElementById('cxcm-preset').addEventListener('click', function () {
+            var inp = document.getElementById('cxcm-goal');
+            var v = parseInt(inp.value, 10);
+            inp.value = (v < 30) ? 45 : (v < 60 ? 60 : 25);
+        });
+
+        document.getElementById('cxcm-save').addEventListener('click', function () {
+            var c = cfg(); if (!c) return;
+            function val(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+            function sw(id) { var e = document.getElementById(id); return e ? e.classList.contains('on') : false; }
+            c.study.lastGoal = Math.max(1, parseInt(val('cxcm-goal'), 10) || 25);
+            c.lock.clockStyle = val('cxcm-clockstyle');
+            c.lock.bgMode = val('cxcm-bgmode');
+            c.lock.random = sw('cxcm-random');
+            c.lock.showQuote = sw('cxcm-lockquote');
+            c.buddy.float3d = sw('cxcm-bfloat');
+            c.buddy.inChat = sw('cxcm-bchat');
+            c.buddy.onLock = sw('cxcm-block');
+            c.buddy.scale = parseFloat(val('cxcm-bscale')) || 1;
+            c.quotes.useCustomOnly = sw('cxcm-onlycustom');
+            c.quotes.custom = val('cxcm-customquotes').split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+            save();
+            Buddy.mount();
+            notify('陪伴设置已保存');
+        });
+
+        document.getElementById('cxcm-quote-next').addEventListener('click', showQuoteNow);
+
+        document.getElementById('cxcm-buddyup').addEventListener('click', function () {
+            pickFile(function (file) {
+                compressImage(file, function (data) {
+                    if (!data) { notify('读取图片失败', 'error'); return; }
+                    var c = cfg(); c.buddy.image = data; save(); renderBuddyThumb(); Buddy.mount(); notify('形象已更新');
+                });
+            });
+        });
+        document.getElementById('cxcm-buddyrm').addEventListener('click', function () {
+            var c = cfg(); c.buddy.image = ''; save(); renderBuddyThumb(); Buddy.mount();
+        });
+        document.getElementById('cxcm-bgup').addEventListener('click', function () {
+            pickFile(function (file) {
+                compressImage(file, function (data) {
+                    if (!data) { notify('读取图片失败', 'error'); return; }
+                    var c = cfg(); c.lock.images.push(data); c.lock.bgMode = 'upload'; save();
+                    var sel = document.getElementById('cxcm-bgmode'); if (sel) sel.value = 'upload';
+                    renderBgThumbs(); notify('背景已添加');
+                });
+            });
+        });
+        document.getElementById('cxcm-bgshuffle').addEventListener('click', function () { Lock.shuffle(); });
+
+        document.getElementById('cxcm-start').addEventListener('click', Study.start);
+        document.getElementById('cxcm-stop').addEventListener('click', Study.finishPrompt);
+        document.getElementById('cxcm-lockbtn').addEventListener('click', function () { Lock.open(); });
+
+        modal.querySelectorAll('[data-report]').forEach(function (b) {
+            b.addEventListener('click', function () {
+                modal.querySelectorAll('[data-report]').forEach(function (x) { x.classList.add('ghost'); });
+                b.classList.remove('ghost');
+                renderReport(b.dataset.report);
+            });
+        });
+    }
+
+    function pickFile(cb) {
+        var inp = document.createElement('input');
+        inp.type = 'file'; inp.accept = 'image/*';
+        inp.addEventListener('change', function () { if (inp.files && inp.files[0]) cb(inp.files[0]); });
+        inp.click();
+    }
+
+    /* ==================== 动态小人 ==================== */
+    var Buddy = {
+        el: null,
+        mount: function () {
+            var c = cfg(); if (!c) return;
+            var show = c.buddy.inChat && c.buddy.image;
+            var old = document.getElementById('cx-cm-buddy');
+            if (old) old.remove();
+            if (!show) return;
+            var el = document.createElement('div');
+            el.id = 'cx-cm-buddy';
+            el.className = (c.buddy.collapsed ? 'small ' : '') + (c.buddy.float3d ? 'float3d' : '');
+            el.innerHTML =
+                '<img class="bd-img" src="' + c.buddy.image + '" alt="动态小人">' +
+                '<div class="bd-say"></div>';
+            el.style.setProperty('--bdscale', c.buddy.scale || 1);
+            var scale = c.buddy.scale || 1;
+            el.style.width = (96 * scale) + 'px';
+            el.style.height = (120 * scale) + 'px';
+            document.body.appendChild(el);
+            this.el = el;
+
+            var self = this;
+            el.addEventListener('click', function () {
+                el.classList.toggle('small');
+                var cc = cfg(); cc.buddy.collapsed = el.classList.contains('small'); save();
+                if (!el.classList.contains('small')) self.say(el);
+            });
+            if (c.buddy.float3d) this.enableTilt(el);
+            this.speakLoop();
+        },
+        enableTilt: function (el) {
+            var img = el.querySelector('.bd-img');
+            if (!img) return;
+            function tilt(dx, dy) {
+                var rx = (-dy * 10).toFixed(1), ry = (dx * 12).toFixed(1);
+                img.style.transform = 'perspective(400px) rotateX(' + rx + 'deg) rotateY(' + ry + 'deg) translateZ(6px)';
+            }
+            el.addEventListener('mousemove', function (e) {
+                var r = el.getBoundingClientRect();
+                tilt((e.clientX - r.left) / r.width - 0.5, (e.clientY - r.top) / r.height - 0.5);
+            });
+            el.addEventListener('mouseleave', function () { img.style.transform = ''; });
+            if (global.DeviceOrientationEvent) {
+                global.addEventListener('deviceorientation', function (e) {
+                    if (!document.getElementById('cx-cm-buddy')) return;
+                    var gx = Math.max(-1, Math.min(1, (e.gamma || 0) / 35));
+                    var gy = Math.max(-1, Math.min(1, ((e.beta || 0) - 45) / 35));
+                    tilt(gx, gy);
+                });
+            }
+        },
+        say: function (targetEl, text) {
+            var say = (targetEl || this.el) && (targetEl || this.el).querySelector('.bd-say');
+            if (!say) { if (targetEl && targetEl.querySelector) { var d = document.createElement('div'); d.className = 'bd-say'; targetEl.appendChild(d); say = d; } }
+            if (!say) return;
+            say.textContent = text || pickQuote();
+            say.classList.add('show');
+            var t = say;
+            clearTimeout(t._t);
+            t._t = setTimeout(function () { t.classList.remove('show'); }, 4200);
+        },
+        speakLoop: function () {
+            var self = this;
+            clearInterval(this._loop);
+            this._loop = setInterval(function () {
+                var el = document.getElementById('cx-cm-buddy');
+                if (!el) return;
+                // 只在展开时偶尔主动说一句
+                if (!el.classList.contains('small') && Math.random() < 0.25) self.say(el);
+            }, 12000);
+        }
+    };
+
+    /* ==================== 学习计时 ==================== */
+    var Study = {
+        timer: null, remain: 0, total: 0, running: false, task: '', startedAt: 0,
+        start: function () {
+            if (this.running) { notify('正在学习中，先结束本次', 'error'); return; }
+            var c = cfg();
+            var task = (document.getElementById('cxcm-task').value || '').trim() || '专注学习';
+            var goal = Math.max(1, parseInt(document.getElementById('cxcm-goal').value, 10) || 25);
+            c.study.lastGoal = goal; save();
+            this.task = task; this.total = goal * 60; this.remain = this.total;
+            this.startedAt = Date.now(); this.running = true;
+            document.getElementById('cxcm-timerbox').style.display = 'block';
+            document.getElementById('cxcm-tlabel').textContent = task;
+            document.getElementById('cxcm-start').style.display = 'none';
+            document.getElementById('cxcm-stop').style.display = '';
+            document.getElementById('cxcm-lockbtn').style.display = '';
+            var self = this;
+            this.timer = setInterval(function () { self.tick(); }, 1000);
+            this.update();
+            notify('开始学习，加油！');
+        },
+        tick: function () {
+            this.remain--;
+            this.update();
+            if (this.remain <= 0) {
+                this.stopTimer();
+                notify('时间到！本轮学习完成 🎉');
+                this.finishPrompt();
+            }
+        },
+        update: function () {
+            var m = Math.max(0, Math.floor(this.remain / 60));
+            var s = Math.max(0, this.remain % 60);
+            var clk = document.getElementById('cxcm-clock');
+            if (clk) clk.textContent = (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+            var bar = document.getElementById('cxcm-bar');
+            if (bar) bar.style.width = Math.round((1 - this.remain / this.total) * 100) + '%';
+        },
+        stopTimer: function () {
+            if (this.timer) clearInterval(this.timer);
+            this.timer = null; this.running = false;
+        },
+        finishPrompt: function () {
+            this.stopTimer();
+            var self = this;
+            var spent = Math.max(1, Math.round((Date.now() - this.startedAt) / 60000));
+            // 用一个简单弹窗收集：心情 + 心得 + 图片
+            var m = document.createElement('div');
+            m.className = 'cx-cm-mask'; m.style.display = 'flex';
+            m.innerHTML =
+                '<div class="cx-cm-panel" style="max-width:400px">' +
+                '  <div class="cx-cm-hd"><h3>完成学习</h3><button class="cx-cm-x" data-x>×</button></div>' +
+                '  <div class="cx-cm-hint" style="margin-bottom:10px">本次「' + esc(self.task) + '」约 ' + spent + ' 分钟，记录一下吧</div>' +
+                '  <div class="cx-cm-row"><label>心情</label>' +
+                '    <select class="cx-cm-sel" id="cxcm-mood"><option value="😌">😌 平静</option><option value="😄">😄 充实</option><option value="😵">😵 好累</option><option value="🙂">🙂 还行</option></select></div>' +
+                '  <textarea class="cx-cm-ta" id="cxcm-note" placeholder="写点心得…（可不填）"></textarea>' +
+                '  <div class="cx-cm-row" style="margin-top:8px"><button class="cx-cm-btn ghost sm" id="cxcm-imgup">＋上传图片</button><span id="cxcm-imgcnt" style="font-size:11px;opacity:.6"></span></div>' +
+                '  <div class="cx-cm-thumbs" id="cxcm-sessimgs"></div>' +
+                '  <div class="cx-cm-row" style="margin-top:12px"><button class="cx-cm-btn block" id="cxcm-sess-save">保存记录</button></div>' +
+                '</div>';
+            document.body.appendChild(m);
+            var imgs = [];
+            m.querySelector('[data-x]').addEventListener('click', function () { m.remove(); self.resetUI(); });
+            m.addEventListener('click', function (e) { if (e.target === m) { m.remove(); self.resetUI(); } });
+            var renderImgs = function () {
+                var box = m.querySelector('#cxcm-sessimgs'); box.innerHTML = '';
+                imgs.forEach(function (d, i) {
+                    var t = document.createElement('div'); t.className = 'cx-cm-thumb';
+                    t.innerHTML = '<img src="' + d + '" style="width:100%;height:100%;object-fit:cover;border-radius:9px"><span class="rm">×</span>';
+                    t.querySelector('.rm').addEventListener('click', function () { imgs.splice(i, 1); renderImgs(); });
+                    box.appendChild(t);
+                });
+                m.querySelector('#cxcm-imgcnt').textContent = imgs.length ? ('已加 ' + imgs.length + ' 张') : '';
+            };
+            m.querySelector('#cxcm-imgup').addEventListener('click', function () {
+                pickFile(function (file) { compressImage(file, function (d) { if (d) { imgs.push(d); renderImgs(); } }); });
+            });
+            m.querySelector('#cxcm-sess-save').addEventListener('click', function () {
+                var c = cfg();
+                var moodV = m.querySelector('#cxcm-mood').value;
+                var noteV = m.querySelector('#cxcm-note').value.trim();
+                c.study.sessions.unshift({
+                    id: Date.now(), task: self.task, minutes: spent, ts: Date.now(),
+                    mood: moodV, note: noteV, images: imgs
+                });
+                // 只保留最近 400 条，避免备份过大
+                if (c.study.sessions.length > 400) c.study.sessions.length = 400;
+                save();
+                m.remove(); self.resetUI();
+                renderSessions(); renderReport('week');
+                notify('学习记录已保存 📚');
+            });
+            renderImgs();
+        },
+        resetUI: function () {
+            var box = document.getElementById('cxcm-timerbox'); if (box) box.style.display = 'none';
+            var a = document.getElementById('cxcm-start'); if (a) a.style.display = '';
+            var b = document.getElementById('cxcm-stop'); if (b) b.style.display = 'none';
+            var c = document.getElementById('cxcm-lockbtn'); if (c) c.style.display = 'none';
+            this.task = ''; this.remain = 0; this.total = 0;
+        }
+    };
+
+    /* ---------------- 记录列表 & 报告 ---------------- */
+    function renderSessions() {
+        var box = document.getElementById('cxcm-sessions'); if (!box) return;
+        var c = cfg(); var list = c.study.sessions || [];
+        var cnt = document.getElementById('cxcm-sess-count');
+        if (cnt) cnt.textContent = list.length ? ('· ' + list.length + ' 次') : '';
+        if (!list.length) { box.innerHTML = '<div class="cx-cm-empty">还没有记录，开始一次学习吧 ✨</div>'; return; }
+        box.innerHTML = '';
+        list.slice(0, 12).forEach(function (s) {
+            var d = new Date(s.ts);
+            var dateStr = (d.getMonth() + 1) + '/' + d.getDate() + ' ' +
+                ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+            var row = document.createElement('div'); row.className = 'cx-cm-sess';
+            row.innerHTML =
+                '<div class="ic">' + esc(s.mood || '📖') + '</div>' +
+                '<div class="info"><b>' + esc(s.task || '学习') + '</b><span>' + dateStr +
+                (s.note ? ' · ' + esc(s.note.slice(0, 16)) : '') + '</span></div>' +
+                '<div class="mins">' + (s.minutes || 0) + '<span style="font-size:10px;opacity:.6">分</span></div>';
+            box.appendChild(row);
+        });
+    }
+
+    function renderReport(period) {
+        var box = document.getElementById('cxcm-report'); if (!box) return;
+        var c = cfg(); var sessions = c.study.sessions || [];
+        var now = new Date();
+        var labels = [], getRange = [];
+        if (period === 'week') {
+            var names = ['日', '一', '二', '三', '四', '五', '六'];
+            for (var i = 6; i >= 0; i--) {
+                var d = new Date(now); d.setDate(now.getDate() - i);
+                labels.push(names[d.getDay()]);
+                (function (dd) { getRange.push(function (s) { var x = new Date(s.ts); return x.toDateString() === dd.toDateString(); }); })(d);
+            }
+        } else if (period === 'month') {
+            for (var w = 3; w >= 0; w--) {
+                labels.push(w === 0 ? '本周' : (w + '周前'));
+                (function (wk) {
+                    getRange.push(function (s) {
+                        var diff = (now - new Date(s.ts)) / 86400000;
+                        return diff >= wk * 7 && diff < (wk + 1) * 7;
+                    });
+                })(w);
+            }
+        } else {
+            for (var mo = 11; mo >= 0; mo--) {
+                labels.push((mo + 1) + '月');
+                (function (m) {
+                    getRange.push(function (s) { var x = new Date(s.ts); return x.getMonth() === m && x.getFullYear() === now.getFullYear(); });
+                })(mo);
+            }
+        }
+        var vals = getRange.map(function (fn) {
+            return sessions.filter(fn).reduce(function (sum, s) { return sum + (s.minutes || 0); }, 0);
+        });
+        var total = vals.reduce(function (a, b) { return a + b; }, 0);
+        var activeDays = new Set();
+        sessions.forEach(function (s) {
+            var d = new Date(s.ts);
+            if ((now - d) / 86400000 <= (period === 'week' ? 7 : period === 'month' ? 30 : 365)) activeDays.add(d.toDateString());
+        });
+        var max = Math.max.apply(null, vals.concat([1]));
+        var avg = Math.round(total / Math.max(1, labels.length));
+        var labelEl = document.getElementById('cxcm-report-label');
+        if (labelEl) labelEl.textContent = period === 'week' ? '近 7 天' : period === 'month' ? '近 4 周' : '本年度';
+        var html =
+            '<div class="cx-cm-stat">' +
+            '  <div><b>' + total + '</b><span>总分钟</span></div>' +
+            '  <div><b>' + activeDays.size + '</b><span>学习天数</span></div>' +
+            '  <div><b>' + avg + '</b><span>平均/' + (period === 'year' ? '月' : period === 'month' ? '周' : '天') + '</span></div>' +
+            '</div>' +
+            '<div class="cx-cm-chart">';
+        vals.forEach(function (v, i) {
+            var h = Math.max(2, Math.round(v / max * 100));
+            html += '<div class="cx-cm-col"><div class="b" style="height:' + h + '%" title="' + v + ' 分钟"></div><div class="lb">' + labels[i] + '</div></div>';
+        });
+        html += '</div>';
+        // 学习占比：有记录的天 / 区间天数
+        var spanDays = period === 'week' ? 7 : period === 'month' ? 28 : 365;
+        var ratio = Math.min(100, Math.round(activeDays.size / spanDays * 100));
+        html += '<div class="cx-cm-hint">学习占比：约 ' + ratio + '%（' + activeDays.size + ' / ' + spanDays + ' 天有学习记录）</div>';
+        box.innerHTML = html;
+    }
+
+    /* ==================== 专注锁屏 ==================== */
+    var Lock = {
+        el: null, timer: null, bgIndex: 0, opened: false,
+        build: function () {
+            if (this.el) return this.el;
+            var el = document.createElement('div');
+            el.id = 'cx-cm-lock';
+            el.innerHTML =
+                '<div class="lk-bg"></div><div class="lk-veil" style="position:absolute;inset:0;background:rgba(0,0,0,.28)"></div>' +
+                '<button class="lk-exit">结束专注 ×</button>' +
+                '<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center">' +
+                '  <div class="lk-date" style="font-size:14px;opacity:.75;margin-bottom:8px"></div>' +
+                '  <div class="lk-clock"></div>' +
+                '  <div class="lk-quote" style="font-size:18px;line-height:1.8;max-width:80%;margin-top:22px;text-shadow:0 2px 12px rgba(0,0,0,.6)"></div>' +
+                '  <div class="lk-task" style="font-size:12px;opacity:.7;margin-top:16px"></div>' +
+                '</div>' +
+                '<div class="lk-buddy"><div class="bd-say"></div></div>' +
+                '<div class="lk-tip">点击右下角小人，听一句鼓励 · 点右上角结束专注</div>';
+            document.body.appendChild(el);
+            this.el = el;
+            var self = this;
+            el.querySelector('.lk-exit').addEventListener('click', function () { self.close(); });
+            return el;
+        },
+        open: function () {
+            C.injectStyle();
+            var c = cfg();
+            // 关掉陪伴面板，避免盖在锁屏上
+            try { if (modal && typeof hideModal === 'function') hideModal(modal); } catch (e) {}
+            this.build();
+            var el = this.el;
+            el.classList.add('show');
+            el.style.display = 'block';
+            this.opened = true;
+            // 时钟样式
+            var st = c.lock.clockStyle || 'digital';
+            var clock = el.querySelector('.lk-clock');
+            clock.className = 'lk-clock ' + st;
+            if (st === 'analog') {
+                clock.innerHTML =
+                    '<div style="position:relative;width:200px;height:200px;border-radius:50%;border:3px solid rgba(255,255,255,.7);background:rgba(0,0,0,.2);margin:0 auto">' +
+                    '<div class="hk-hand" style="position:absolute;width:5px;height:56px;background:#fff;left:calc(50% - 2.5px);top:44px;transform-origin:50% 56px;border-radius:3px"></div>' +
+                    '<div class="mm-hand" style="position:absolute;width:4px;height:76px;background:#fff;left:calc(50% - 2px);top:24px;transform-origin:50% 76px;border-radius:3px"></div>' +
+                    '<div class="ss-hand" style="position:absolute;width:2px;height:84px;background:#ff6a88;left:calc(50% - 1px);top:16px;transform-origin:50% 84px;border-radius:2px"></div>' +
+                    '<div style="position:absolute;left:50%;top:50%;width:10px;height:10px;background:#fff;border-radius:50%;transform:translate(-50%,-50%)"></div>' +
+                    '</div>';
+            }
+            // 背景
+            this.applyBg(true);
+            // 励志句
+            var q = el.querySelector('.lk-quote');
+            if (c.lock.showQuote === false) q.style.display = 'none';
+            else { q.style.display = ''; q.textContent = '「' + pickQuote() + '」'; }
+            // 任务
+            el.querySelector('.lk-task').textContent = Study.task ? ('专注中：' + Study.task) : '';
+            // 动态小人
+            var bd = el.querySelector('.lk-buddy');
+            if (c.buddy.onLock && c.buddy.image) {
+                bd.style.display = 'block';
+                bd.innerHTML = '<img src="' + c.buddy.image + '" alt="小人"><div class="bd-say"></div>';
+                var self2 = this;
+                bd.addEventListener('click', function () { self2.sayBuddy(); });
+            } else bd.style.display = 'none';
+            this.tick();
+            var self = this;
+            this.timer = setInterval(function () { self.tick(); }, 1000);
+        },
+        applyBg: function (first) {
+            var c = cfg(); var el = this.el; if (!el) return;
+            var bg = el.querySelector('.lk-bg');
+            var list = [];
+            if (c.lock.bgMode === 'upload' && c.lock.images.length) list = c.lock.images;
+            else list = Object.keys(BG_PRESETS).map(function (k) { return BG_PRESETS[k]; });
+            if (!list.length) list = [BG_PRESETS.starry];
+            if (first || !c.lock.random) this.bgIndex = 0;
+            else this.bgIndex = (this.bgIndex + 1) % list.length;
+            bg.style.backgroundImage = (list[this.bgIndex].indexOf('gradient') >= 0) ? list[this.bgIndex] : 'url("' + list[this.bgIndex] + '")';
+            bg.style.backgroundSize = 'cover';
+            bg.style.backgroundPosition = 'center';
+        },
+        shuffle: function () { if (this.opened) this.applyBg(false); else notify('进入锁屏后会随机切换背景'); },
+        tick: function () {
+            var el = this.el; if (!el || !this.opened) return;
+            var c = cfg(); var st = c.lock.clockStyle || 'digital';
+            var now = new Date();
+            var hh = ('0' + now.getHours()).slice(-2), mm = ('0' + now.getMinutes()).slice(-2), ss = ('0' + now.getSeconds()).slice(-2);
+            el.querySelector('.lk-date').textContent = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 · 星期' + ['日','一','二','三','四','五','六'][now.getDay()];
+            var clock = el.querySelector('.lk-clock');
+            if (st === 'analog') {
+                var h = (now.getHours() % 12) * 30 + now.getMinutes() * 0.5;
+                var m = now.getMinutes() * 6;
+                var s = now.getSeconds() * 6;
+                var hk = clock.querySelector('.hk-hand'), mk = clock.querySelector('.mm-hand'), sk = clock.querySelector('.ss-hand');
+                if (hk) hk.style.transform = 'rotate(' + h + 'deg)';
+                if (mk) mk.style.transform = 'rotate(' + m + 'deg)';
+                if (sk) sk.style.transform = 'rotate(' + s + 'deg)';
+            } else if (st === 'minimal') {
+                clock.textContent = hh + ':' + mm;
+                clock.style.fontSize = '84px'; clock.style.fontWeight = '200';
+            } else if (st === 'classic') {
+                clock.textContent = hh + ':' + mm + ':' + ss;
+                clock.style.fontSize = '62px'; clock.style.fontWeight = '600';
+            } else {
+                clock.textContent = hh + ':' + mm + ':' + ss;
+                clock.style.fontSize = '78px'; clock.style.fontWeight = '800';
+            }
+            // 随机换背景（每 30 秒）
+            if (c.lock.random && now.getSeconds() === 0) this.applyBg(false);
+            // 偶尔换励志句
+            if (c.lock.showQuote !== false && Math.random() < 0.01) {
+                el.querySelector('.lk-quote').textContent = '「' + pickQuote() + '」';
+            }
+        },
+        sayBuddy: function () {
+            var el = this.el; if (!el) return;
+            var say = el.querySelector('.lk-buddy .bd-say');
+            if (!say) return;
+            say.textContent = pickQuote();
+            say.classList.add('show');
+            clearTimeout(say._t);
+            say._t = setTimeout(function () { say.classList.remove('show'); }, 4200);
+        },
+        close: function () {
+            if (this.timer) clearInterval(this.timer);
+            this.timer = null; this.opened = false;
+            if (this.el) this.el.style.display = 'none';
+        }
+    };
+
+    /* ==================== 消息改写重发 ==================== */
+    var MsgEdit = {
+        editingId: null,
+        // 给收到的梦角消息加「改写」按钮
+        decorate: function () {
+            var container = typeof DOMElements !== 'undefined' && DOMElements.chatContainer
+                ? DOMElements.chatContainer : document.getElementById('chat-container');
+            if (!container) return;
+            var wrappers = container.querySelectorAll('.message-wrapper.received');
+            wrappers.forEach(function (w) {
+                if (w.querySelector('.cx-cm-editbtn')) return;
+                var bubble = w.querySelector('.message');
+                if (!bubble) return;
+                bubble.style.position = 'relative';
+                var btn = document.createElement('button');
+                btn.className = 'cx-cm-editbtn';
+                btn.title = '改写这条消息';
+                btn.innerHTML = '✎';
+                (function (id) {
+                    btn.addEventListener('click', function (e) { e.stopPropagation(); MsgEdit.openEditor(id); });
+                })(w.dataset.msgId || w.dataset.id);
+                bubble.appendChild(btn);
+            });
+        },
+        openEditor: function (id) {
+            var self = this;
+            var msg = null;
+            try { msg = (typeof messages !== 'undefined') ? messages.find(function (m) { return String(m.id) === String(id); }) : null; } catch (e) {}
+            if (!msg || typeof msg.text !== 'string') { notify('这条消息无法改写', 'error'); return; }
+            this.editingId = id;
+            var m = document.createElement('div');
+            m.id = 'cx-cm-editmask';
+            m.className = 'on';
+            m.innerHTML =
+                '<div class="eb"><h3>改写并重发</h3>' +
+                '  <div style="font-size:11px;opacity:.6;margin-bottom:8px">改掉不满意的文字，然后重新发出这条消息</div>' +
+                '  <textarea id="cxcm-edittext">' + esc(msg.text) + '</textarea>' +
+                '  <div class="acts">' +
+                '    <button class="cx-cm-btn ghost sm" id="cxcm-editcancel">取消</button>' +
+                '    <button class="cx-cm-btn sm" id="cxcm-editsend">重新发出</button>' +
+                '  </div>' +
+                '</div>';
+            document.body.appendChild(m);
+            m.querySelector('#cxcm-editcancel').addEventListener('click', function () { m.remove(); });
+            m.addEventListener('click', function (e) { if (e.target === m) m.remove(); });
+            m.querySelector('#cxcm-editsend').addEventListener('click', function () {
+                var newText = m.querySelector('#cxcm-edittext').value.trim();
+                if (!newText) { notify('内容不能为空', 'error'); return; }
+                self.resend(id, newText);
+                m.remove();
+            });
+        },
+        resend: function (id, newText) {
+            try {
+                var idx = -1;
+                if (typeof messages !== 'undefined') idx = messages.findIndex(function (x) { return String(x.id) === String(id); });
+                if (idx < 0) { notify('原消息未找到', 'error'); return; }
+                var old = messages[idx];
+                // 标记为已改写，保留 id 与原时间戳的新消息
+                old.text = newText + '  〔已改写〕';
+                if (typeof renderMessages === 'function') renderMessages(true);
+                save();
+                notify('已改写并重新发出 ✎');
+            } catch (e) { notify('改写失败', 'error'); }
+        }
+    };
+
+    /* ==================== 启动 ==================== */
+    function bootstrap() {
+        C.injectStyle();
+        // 入口注入（设置面板可能延迟渲染，多试几次）
+        var tries = 0;
+        var t = setInterval(function () {
+            addMenuEntry();
+            if (++tries > 40) clearInterval(t);
+        }, 300);
+        addMenuEntry();
+
+        // 动态小人：登录进主界面后再挂载
+        var tries2 = 0;
+        var t2 = setInterval(function () {
+            Buddy.mount();
+            if (++tries2 > 60) clearInterval(t2);
+        }, 500);
+        Buddy.mount();
+
+        // 消息改写按钮：随消息变化自动补按钮
+        var t3 = setInterval(function () { MsgEdit.decorate(); }, 800);
+        MsgEdit.decorate();
+
+        // 每 60 秒刷新报告（若面板开着）
+        setInterval(function () { var box = document.getElementById('cxcm-report'); if (box && modal && modal.style.display === 'flex') renderReport('week'); }, 60000);
+    }
+
+    // 导出
+    global.Companion = {
+        open: open,
+        cfg: cfg,
+        pickQuote: pickQuote,
+        buddy: Buddy,
+        lock: Lock,
+        study: Study,
+        renderReport: renderReport
+    };
+    bootstrap();
+})(window);

@@ -1556,3 +1556,32 @@
         window.addEventListener('load', function () { setTimeout(loadBirthday, 0); });
     }
 })();
+
+
+/* ================================================================
+ *  自动加载陪伴模式模块
+ *  ----------------------------------------------------------------
+ *  即使 index.html 没有显式引用 companion.js，这里也会自动加载。
+ * ================================================================ */
+(function () {
+    'use strict';
+    function loadCompanion() {
+        try {
+            if (window.Companion) return;
+            var scripts = document.getElementsByTagName('script');
+            for (var i = 0; i < scripts.length; i++) {
+                if (scripts[i].src && scripts[i].src.indexOf('companion.js') >= 0) return;
+            }
+            var s = document.createElement('script');
+            s.src = 'js/features/companion.js';
+            s.async = false;
+            s.onerror = function () {};
+            document.body.appendChild(s);
+        } catch (e) {}
+    }
+    if (document.readyState === 'complete') {
+        setTimeout(loadCompanion, 0);
+    } else {
+        window.addEventListener('load', function () { setTimeout(loadCompanion, 0); });
+    }
+})();
