@@ -1804,3 +1804,121 @@
         window.addEventListener('load', function () { setTimeout(loadCompanion, 0); });
     }
 })();
+
+/* ================================================================
+ *  每条消息显示发送者名字（像微信）
+ * ---------------------------------------------------------------
+ *  只依赖 moments.js 注入，不需要改 core.js/listeners.js/index.html。
+ *  每条消息气泡上方显示名字：自己 = 我的名字，对方 = 当前对方名字；
+ *  连续多条也会显示。开关沿用设置里「每条消息显示名字」的开关（若存在）。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    var STYLE_ID = 'cx-every-name-style';
+    var KEY = 'cx_every_name_enabled';
+    var _bound = false;
+
+    function injectStyle() {
+        if (document.getElementById(STYLE_ID)) return;
+        var st = document.createElement('style');
+        st.id = STYLE_ID;
+        st.textContent = '' +
+            '.cx-every-name{font-size:11px;font-weight:600;color:var(--accent-color);opacity:.85;margin-bottom:2px;padding:0 2px;line-height:1.3;}' +
+            '.message-wrapper.received .cx-every-name{text-align:left;}' +
+            '.message-wrapper.sent .cx-every-name{text-align:right;}' +
+            'body:not(.cx-every-name-on) .cx-every-name{display:none!important;}' +
+            'body.cx-every-name-on .message-content-wrapper>.group-sender-name{display:none!important;}';
+        document.head.appendChild(st);
+    }
+
+    function enabled() {
+        try {
+            var v = localStorage.getItem(KEY);
+            if (v !== null) return v !== '0';
+        } catch (e) {}
+        return true;
+    }
+
+    function syncUI(on) {
+        document.body.classList.toggle('cx-every-name-on', on);
+        var pill = document.getElementById('partner-name-chat-pill');
+        var knob = document.getElementById('partner-name-chat-knob');
+        var status = document.getElementById('partner-name-chat-status');
+        if (pill) pill.style.background = on ? 'var(--accent-color)' : 'var(--border-color)';
+        if (knob) knob.style.right = on ? '3px' : '23px';
+        if (status) status.textContent = on
+            ? '已开启 — 每条消息上方都显示名字（像微信）'
+            : '已关闭 — 每条消息上方不显示名字';
+    }
+
+    function nameFor(wrapper) {
+        var isUser = wrapper.classList.contains('sent');
+        var existing = wrapper.querySelector('.group-sender-name');
+        if (existing && existing.textContent) return existing.textContent;
+        if (isUser) return (global.settings && global.settings.myName) || '我';
+        return (global.settings && global.settings.partnerName) || '对方';
+    }
+
+    function addNames() {
+        if (!enabled()) return;
+        var container = document.getElementById('chat-container');
+        if (!container) return;
+        var wrappers = container.querySelectorAll('.message-wrapper');
+        for (var i = 0; i < wrappers.length; i++) {
+            var w = wrappers[i];
+            if (w.classList.contains('system-message') || w.dataset.cxNamed === '1') continue;
+            var cw = w.querySelector('.message-content-wrapper');
+            if (!cw) continue;
+            w.dataset.cxNamed = '1';
+            var label = document.createElement('div');
+            label.className = 'cx-every-name';
+            label.textContent = nameFor(w);
+            cw.insertBefore(label, cw.firstChild);
+        }
+    }
+
+    function bindToggle() {
+        var btn = document.getElementById('partner-name-chat-toggle');
+        if (!btn) return;
+        if (_bound || btn.dataset.cxBound === '1') return;
+        _bound = true;
+        btn.dataset.cxBound = '1';
+        btn.addEventListener('click', function () {
+            var on = !enabled();
+            try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {}
+            syncUI(on);
+            if (on) {
+                document.querySelectorAll('.message-wrapper').forEach(function (w) { delete w.dataset.cxNamed; });
+                document.querySelectorAll('.cx-every-name').forEach(function (e) { e.remove(); });
+                addNames();
+            } else {
+                document.querySelectorAll('.cx-every-name').forEach(function (e) { e.remove(); });
+                document.querySelectorAll('.message-wrapper').forEach(function (w) { delete w.dataset.cxNamed; });
+            }
+        });
+        syncUI(enabled());
+    }
+
+    function start() {
+        injectStyle();
+        syncUI(enabled());
+        var container = document.getElementById('chat-container');
+        if (!container) { setTimeout(start, 300); return; }
+        try {
+            var mo = new MutationObserver(function () { addNames(); });
+            mo.observe(container, { childList: true, subtree: true });
+        } catch (e) {}
+        addNames();
+        setInterval(function () { addNames(); bindToggle(); }, 1200);
+        bindToggle();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', start);
+    } else {
+        start();
+    }
+
+    global.CXEveryName = { refresh: addNames, toggle: function () { document.getElementById('partner-name-chat-toggle') && document.getElementById('partner-name-chat-toggle').click(); } };
+})(window);
