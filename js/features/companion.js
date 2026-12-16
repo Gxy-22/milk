@@ -58,6 +58,10 @@
                 plays: [],           // { id, game, ts, score }
                 minesLevel: '9-9-10',
                 boatBest: 0
+            },
+            notify: {
+                popup: true,         // 新消息弹窗提醒
+                auto: true           // 不在聊天页时梦角也自动发消息
             }
         };
     }
@@ -68,7 +72,7 @@
             if (!settings[KEY]) settings[KEY] = defaults();
             var c = settings[KEY];
             var d = defaults();
-            ['buddy', 'quotes', 'lock', 'study', 'sleep', 'play'].forEach(function (k) {
+            ['buddy', 'quotes', 'lock', 'study', 'sleep', 'play', 'notify'].forEach(function (k) {
                 if (!c[k] || typeof c[k] !== 'object') c[k] = d[k];
                 else Object.keys(d[k]).forEach(function (kk) {
                     if (c[k][kk] === undefined) c[k][kk] = d[k][kk];
@@ -498,6 +502,13 @@
             '      <textarea class="cx-cm-ta" id="cxcm-customquotes" placeholder="每行一句自定义励志句，例如：\n今天也要元气满满呀\n慢慢来，比较快" style="margin-top:6px"></textarea>' +
             '    </div>' +
             '  </div>' +
+            '  <div class="cx-cm-card" style="margin-top:4px">' +
+            '    <h4>消息提醒</h4>' +
+            '    <div class="cx-cm-row"><div class="cx-cm-sw on" id="cxcm-npopup"></div><span style="font-size:12px;opacity:.7">新消息弹窗提醒</span></div>' +
+            '    <div class="cx-cm-row"><div class="cx-cm-sw on" id="cxcm-nauto"></div><span style="font-size:12px;opacity:.7">不在聊天时梦角也自动发消息</span></div>' +
+            '    <div class="cx-cm-row" style="margin-top:8px"><button class="cx-cm-btn ghost sm" id="cxcm-nperm">开启系统通知</button><span id="cxcm-nperm-txt" style="font-size:11px;opacity:.65"></span></div>' +
+            '    <div class="cx-cm-hint">开启系统通知后，页面在后台时消息会弹手机通知；页面完全关掉时，等你回来梦角会补发你不在期间的问候并弹窗。</div>' +
+            '  </div>' +
             '  <button class="cx-cm-btn block" id="cxcm-save" style="margin-top:2px">保存设置</button>' +
             '</div>';
         document.body.appendChild(modal);
@@ -619,6 +630,20 @@
         Sleep.renderReport('week');
         // 玩耍
         renderPlayList();
+        // 消息提醒
+        sw('cxcm-npopup', c.notify.popup !== false);
+        sw('cxcm-nauto', c.notify.auto !== false);
+        updateNotifPermUI();
+    }
+
+    function updateNotifPermUI() {
+        var btn = document.getElementById('cxcm-nperm');
+        var txt = document.getElementById('cxcm-nperm-txt');
+        if (!btn && !txt) return;
+        var supported = ('Notification' in window);
+        var ok = supported && Notification.permission === 'granted' && localStorage.getItem('notifEnabled') === '1';
+        if (btn) btn.style.display = ok ? 'none' : '';
+        if (txt) txt.textContent = ok ? '系统通知已开启 ✓' : (!supported ? '此浏览器不支持系统通知' : '');
     }
 
     var BG_PRESETS = {
@@ -711,6 +736,8 @@
             c.buddy.scale = parseFloat(val('cxcm-bscale')) || 1;
             c.quotes.useCustomOnly = sw('cxcm-onlycustom');
             c.quotes.custom = val('cxcm-customquotes').split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+            c.notify.popup = sw('cxcm-npopup');
+            c.notify.auto = sw('cxcm-nauto');
             save();
             Buddy.mount();
             notify('陪伴设置已保存');
@@ -740,6 +767,19 @@
             });
         });
         document.getElementById('cxcm-bgshuffle').addEventListener('click', function () { Lock.shuffle(); });
+        var npermBtn = document.getElementById('cxcm-nperm');
+        if (npermBtn) npermBtn.addEventListener('click', function () {
+            if (!('Notification' in window)) { notify('此浏览器不支持系统通知', 'error'); return; }
+            Notification.requestPermission().then(function (perm) {
+                if (perm === 'granted') {
+                    localStorage.setItem('notifEnabled', '1');
+                    notify('系统通知已开启 ✦');
+                } else {
+                    notify('未授予通知权限，可稍后在浏览器设置里开启', 'error');
+                }
+                updateNotifPermUI();
+            }).catch(function () { notify('请求通知权限失败', 'error'); });
+        });
 
         document.getElementById('cxcm-start').addEventListener('click', Study.start);
         document.getElementById('cxcm-stop').addEventListener('click', Study.finishPrompt);
@@ -1609,4 +1649,375 @@
         renderReport: renderReport
     };
     bootstrap();
+})(window);
+
+
+/* ================================================================
+ * 消息提醒弹窗 + 自动消息（梦角主动找你）
+ * ---------------------------------------------------------------
+ *  1) 新消息弹窗：页面不在聊天界面（开了别的弹窗/在朋友圈/页面在后台）时，
+ *     梦角发来消息会在顶部弹出提醒卡片，点一下回到聊天；
+ *     页面前台且正在看聊天时不打扰（直接看气泡）。
+ *  2) 后台/离开时也自动发消息：页面开着（哪怕在后台）时，每隔 15~35 分钟
+ *     梦角会按当前时间主动发一句；如果页面被完全关掉，下次打开时会按离开
+ *     时长补发 1~3 条“你不在时发来的消息”，并弹窗提示。
+ *  3) 系统通知：若已在设置里开启通知权限，页面在后台时同步弹手机系统通知。
+ *  开关：setings.cxCompanion.notify { popup, auto }。存储：随设置/备份。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    var PRESENCE_KEY = 'cx_notify_last_seen';
+    var POLL_MS = 400;
+    var AUTO_MIN = 15, AUTO_MAX = 34;     // 分钟
+    var BOOT_AT = Date.now();
+    var seenIds = {};
+    var unread = [];
+    var popEl = null, popTimer = null, popMsg = null;
+    var nextAutoAt = 0;
+    var catchupStarted = false;
+    var booted = false;
+
+    var AUTO_POOL = {
+        morning: ['早呀，今天也要顺顺利利的。', '醒来啦？记得吃早饭。', '新的一天，我陪你一起开始。', '早，昨晚睡得好吗？'],
+        noon: ['中午啦，吃饭了吗？', '到饭点了，别饿着自己。', '午休一会儿吧，下午才有精神。', '中午好呀，想吃什么？'],
+        afternoon: ['下午好呀，在忙什么？', '喝口水，歇一会儿吧。', '累了就靠一会儿，我在这儿。', '今天过得怎么样呀？'],
+        evening: ['晚上好，今天累不累？', '回来啦，想跟我说说今天吗？', '吃点热的，别委屈自己。', '忙完了吗？我等你很久了。'],
+        night: ['还没睡呀？我陪你一会儿。', '夜深了，别熬太晚。', '这么晚还不睡，在想什么？', '早点休息，明天见。']
+    };
+
+    function cfg() {
+        try { return (window.Companion && Companion.cfg) ? Companion.cfg() : null; } catch (e) { return null; }
+    }
+    function isOn(k) {
+        var c = cfg();
+        if (!c) return false;
+        if (!c.notify) return true;
+        return c.notify[k] !== false;
+    }
+    function partnerName() {
+        try { return (typeof settings !== 'undefined' && settings && settings.partnerName) ? settings.partnerName : '梦角'; }
+        catch (e) { return '梦角'; }
+    }
+    function esc(x) {
+        return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function previewText(m) {
+        if (!m) return '';
+        if (m.type === 'image' || m.type === 'sticker' || m.type === 'emoji') return '[表情]';
+        var t = String(m.text || '').replace(/\s+/g, ' ').trim();
+        return t.length > 64 ? t.slice(0, 64) + '…' : t;
+    }
+    function pickAutoText(date) {
+        var h = (date || new Date()).getHours();
+        var pool = h >= 5 && h < 11 ? AUTO_POOL.morning
+            : h >= 11 && h < 14 ? AUTO_POOL.noon
+            : h >= 14 && h < 18 ? AUTO_POOL.afternoon
+            : h >= 18 && h < 23 ? AUTO_POOL.evening
+            : AUTO_POOL.night;
+        var last = '';
+        try { last = localStorage.getItem('cx_notify_last_text') || ''; } catch (e) {}
+        var rest = pool.filter(function (t) { return t !== last; });
+        if (!rest.length) rest = pool;
+        var text = rest[Math.floor(Math.random() * rest.length)];
+        try { localStorage.setItem('cx_notify_last_text', text); } catch (e) {}
+        try { if (typeof window.cxApplyPersonaTone === 'function') text = window.cxApplyPersonaTone(text); } catch (e) {}
+        return text;
+    }
+
+    /* ---------------- 样式 ---------------- */
+    function injectStyle() {
+        if (document.getElementById('cx-notice-style')) return;
+        var st = document.createElement('style');
+        st.id = 'cx-notice-style';
+        st.textContent = [
+            '#cx-notice-pop{position:fixed;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top,0px));z-index:100004;max-width:520px;margin:0 auto;display:flex;gap:10px;align-items:flex-start;padding:12px 12px 12px 12px;border-radius:16px;background:var(--secondary-bg,#fff);color:var(--text-primary,#111);border:1px solid var(--border-color,rgba(0,0,0,.1));box-shadow:0 12px 36px rgba(0,0,0,.22);cursor:pointer;transform:translateY(-160%);opacity:0;pointer-events:none;transition:transform .3s cubic-bezier(.34,1.35,.64,1),opacity .25s}',
+            '#cx-notice-pop.show{transform:translateY(0);opacity:1;pointer-events:auto}',
+            '#cx-notice-pop .n-av{width:38px;height:38px;border-radius:50%;flex:none;overflow:hidden;background:var(--accent-color,#7c6cff);color:#fff;display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:700}',
+            '#cx-notice-pop .n-av img{width:100%;height:100%;object-fit:cover;display:block}',
+            '#cx-notice-pop .n-body{flex:1;min-width:0}',
+            '#cx-notice-pop .n-top{display:flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.2}',
+            '#cx-notice-pop .n-top b{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}',
+            '#cx-notice-pop .n-top span{font-size:10.5px;color:var(--text-secondary,#888);flex:none}',
+            '#cx-notice-pop .n-text{margin-top:4px;font-size:13px;line-height:1.55;color:var(--text-primary,#111);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}',
+            '#cx-notice-pop .n-x{flex:none;width:22px;height:22px;border-radius:50%;border:none;background:transparent;color:var(--text-secondary,#888);font-size:16px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}',
+            '#cx-notice-pop .n-x:active{background:rgba(128,128,128,.15)}'
+        ].join('');
+        document.head.appendChild(st);
+    }
+
+    /* ---------------- 顶部弹窗 ---------------- */
+    function ensurePop() {
+        if (popEl && document.body.contains(popEl)) return popEl;
+        injectStyle();
+        popEl = document.createElement('div');
+        popEl.id = 'cx-notice-pop';
+        popEl.setAttribute('role', 'alert');
+        popEl.innerHTML = '<div class="n-av"></div>' +
+            '<div class="n-body"><div class="n-top"><b></b><span>刚刚</span></div><div class="n-text"></div></div>' +
+            '<button class="n-x" aria-label="关闭">×</button>';
+        document.body.appendChild(popEl);
+        popEl.addEventListener('click', function (e) {
+            if (e.target && e.target.classList && e.target.classList.contains('n-x')) { hidePop(); return; }
+            hidePop(); focusChat();
+        });
+        return popEl;
+    }
+    function avatarHtml() {
+        var src = '';
+        try {
+            var img = document.querySelector('#partner-avatar img');
+            if (img && img.src) src = img.src;
+            else {
+                var bg = document.querySelector('#partner-avatar');
+                if (bg) { var bi = getComputedStyle(bg).backgroundImage; var m = bi && bi.match(/url\(["']?(.*?)["']?\)/); if (m) src = m[1]; }
+            }
+        } catch (e) {}
+        if (src) return '<img src="' + src.replace(/"/g, '&quot;') + '" alt="">';
+        var n = partnerName();
+        return esc(n ? n.charAt(0) : '梦');
+    }
+    function showPop(msg, count) {
+        if (!isOn('popup')) return;
+        // 锁屏专注中不弹，避免打断
+        try {
+            var lk = document.getElementById('cx-cm-lock');
+            if (lk && getComputedStyle(lk).display !== 'none') return;
+        } catch (e) {}
+        if (document.hidden) return;
+        var el = ensurePop();
+        var name = partnerName();
+        el.querySelector('.n-av').innerHTML = avatarHtml();
+        el.querySelector('.n-top b').textContent = count > 1 ? (name + ' 发来 ' + count + ' 条消息') : name;
+        el.querySelector('.n-text').textContent = previewText(msg) || '给你发来一条新消息';
+        popMsg = msg;
+        el.classList.add('show');
+        clearTimeout(popTimer);
+        popTimer = setTimeout(hidePop, count > 1 ? 8000 : 6000);
+    }
+    function hidePop() {
+        if (!popEl) return;
+        clearTimeout(popTimer);
+        popEl.classList.remove('show');
+    }
+    function focusChat() {
+        try {
+            var mods = document.querySelectorAll('.modal');
+            for (var i = 0; i < mods.length; i++) {
+                var el = mods[i];
+                if (getComputedStyle(el).display === 'none') continue;
+                if (typeof hideModal === 'function') hideModal(el); else el.style.display = 'none';
+            }
+            var masks = document.querySelectorAll('.cx-cm-mask, .cx-moments-mask');
+            for (var j = 0; j < masks.length; j++) if (getComputedStyle(masks[j]).display !== 'none') masks[j].style.display = 'none';
+            var mm = document.getElementById('cx-moments-modal');
+            if (mm) mm.style.display = 'none';
+            var chat = document.getElementById('chat-container');
+            if (chat) { chat.scrollTop = chat.scrollHeight; }
+        } catch (e) {}
+    }
+
+    /* ---------------- 判断是否不在聊天界面 ---------------- */
+    function chatBlocked() {
+        try {
+            if (document.hidden) return true;
+            var mods = document.querySelectorAll('.modal');
+            for (var i = 0; i < mods.length; i++) {
+                var el = mods[i];
+                if (getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden') return true;
+            }
+            var masks = document.querySelectorAll('.cx-cm-mask');
+            for (var j = 0; j < masks.length; j++) {
+                if (getComputedStyle(masks[j]).display !== 'none') return true;
+            }
+            var mm = document.getElementById('cx-moments-modal');
+            if (mm && getComputedStyle(mm).display !== 'none') return true;
+            var lk = document.getElementById('cx-cm-lock');
+            if (lk && getComputedStyle(lk).display !== 'none') return 'lock';
+            if (document.querySelector('.cx-cm-game.on')) return true;
+            var splash = document.getElementById('splash-declaration');
+            if (splash && splash.style.display !== 'none' && !splash.classList.contains('splash-fade-out')) return true;
+            var welcome = document.getElementById('welcome-animation');
+            if (welcome && welcome.style.display !== 'none' && !welcome.classList.contains('hidden')) return true;
+            var chat = document.getElementById('chat-container');
+            if (!chat) return true;
+            if (getComputedStyle(chat).display === 'none') return true;
+        } catch (e) {}
+        return false;
+    }
+
+    function sysNotify(msg) {
+        try {
+            if (typeof window._sendPartnerNotification === 'function') {
+                window._sendPartnerNotification(partnerName(), previewText(msg) || '[新消息]');
+            }
+        } catch (e) {}
+    }
+
+    /* ---------------- 收到新消息 ---------------- */
+    function handleIncoming(msg) {
+        if (!isOn('popup')) return;
+        if (document.hidden) {
+            unread.push(msg);
+            sysNotify(msg);
+            return;
+        }
+        var blocked = chatBlocked();
+        if (blocked === 'lock') return;
+        if (blocked) showPop(msg, 1);
+    }
+
+    /* ---------------- 自动发消息 ---------------- */
+    function appReady() {
+        try {
+            if (typeof messages === 'undefined') return false;
+            var splash = document.getElementById('splash-declaration');
+            if (splash && splash.style.display !== 'none' && !splash.classList.contains('splash-fade-out')) return false;
+            var welcome = document.getElementById('welcome-animation');
+            if (welcome && welcome.style.display !== 'none' && !welcome.classList.contains('hidden')) return false;
+            return !!document.getElementById('chat-container');
+        } catch (e) { return false; }
+    }
+
+    function addPartnerMessage(text, ts) {
+        try {
+            if (typeof addMessage !== 'function') return null;
+            var msg = {
+                id: Date.now() + Math.floor(Math.random() * 900) + 1,
+                sender: partnerName(),
+                text: text,
+                timestamp: new Date(ts || Date.now()),
+                status: 'received',
+                favorited: false,
+                note: null,
+                type: 'normal'
+            };
+            addMessage(msg);
+            try {
+                if (typeof saveData === 'function') { var p = saveData(); if (p && p.catch) p.catch(function () {}); }
+            } catch (e) {}
+            try { if (typeof playSound === 'function') playSound('message'); } catch (e) {}
+            return msg;
+        } catch (e) { return null; }
+    }
+
+    function planAuto() {
+        nextAutoAt = Date.now() + (AUTO_MIN + Math.floor(Math.random() * (AUTO_MAX - AUTO_MIN + 1))) * 60000;
+    }
+    function pollAuto() {
+        if (!booted) return;
+        if (!isOn('auto')) { if (!nextAutoAt) planAuto(); return; }
+        if (!nextAutoAt) { planAuto(); return; }
+        if (Date.now() < nextAutoAt) return;
+        planAuto();
+        if (!appReady()) return;
+        var text = pickAutoText(new Date());
+        addPartnerMessage(text);
+    }
+
+    /* ---------------- 离开期间补发消息 ---------------- */
+    function touchSeen() {
+        try { localStorage.setItem(PRESENCE_KEY, String(Date.now())); } catch (e) {}
+    }
+    function waitReady(cb) {
+        var n = 0;
+        (function chk() {
+            if (appReady() && typeof messages !== 'undefined' && messages) {
+                setTimeout(cb, 600);
+                return;
+            }
+            if (n++ < 300) setTimeout(chk, 400);
+        })();
+    }
+    function maybeCatchUp(lastSeen) {
+        if (catchupStarted) return;
+        catchupStarted = true;
+        if (!lastSeen || !isOn('auto')) return;
+        var now = Date.now();
+        var gap = now - lastSeen;
+        if (gap < 30 * 60000) return;
+        var count = gap >= 12 * 3600000 ? 3 : gap >= 4 * 3600000 ? 2 : 1;
+        waitReady(function () {
+            if (!isOn('auto')) return;
+            var made = [];
+            for (var i = 0; i < count; i++) {
+                var t = lastSeen + gap * (i + 1) / (count + 1) + (Math.random() * 8 - 4) * 60000;
+                t = Math.max(lastSeen + 60000, Math.min(t, now - 60000));
+                var text = pickAutoText(new Date(t));
+                var m = addPartnerMessage(text, t);
+                if (m) made.push(m);
+            }
+            if (!made.length) return;
+            var latest = made[made.length - 1];
+            if (document.hidden) { unread = unread.concat(made); sysNotify(latest); return; }
+            var blocked = chatBlocked();
+            if (blocked && blocked !== 'lock') showPop(latest, made.length);
+            else if (!blocked) showPop(latest, made.length);
+        });
+    }
+
+    /* ---------------- 轮询新消息 ---------------- */
+    var lastLen = 0;
+    function pollMessages() {
+        try {
+            if (typeof messages === 'undefined' || !Array.isArray(messages)) return;
+            var arr = messages;
+            var start = arr.length >= lastLen ? lastLen : 0;
+            lastLen = arr.length;
+            for (var i = start; i < arr.length; i++) {
+                var m = arr[i];
+                if (!m) continue;
+                var key = (m.id != null) ? String(m.id) : (String(m.timestamp) + '|' + i);
+                if (seenIds[key]) continue;
+                seenIds[key] = 1;
+                var ts = m.timestamp ? new Date(m.timestamp).getTime() : 0;
+                var incoming = m.sender !== 'user' && m.sender !== 'system' && m.sender != null;
+                if (incoming && ts >= BOOT_AT - 2000) handleIncoming(m);
+            }
+        } catch (e) {}
+    }
+
+    /* ---------------- 启动 ---------------- */
+    function boot() {
+        if (booted) return;
+        booted = true;
+        injectStyle();
+        var lastSeen = 0;
+        try { lastSeen = parseInt(localStorage.getItem(PRESENCE_KEY) || '0', 10) || 0; } catch (e) {}
+        touchSeen();
+        maybeCatchUp(lastSeen);
+        planAuto();
+        pollMessages();
+        setInterval(pollMessages, POLL_MS);
+        setInterval(pollAuto, 30000);
+        setInterval(function () { if (!document.hidden) touchSeen(); }, 15000);
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) {
+                touchSeen();
+            } else {
+                touchSeen();
+                if (unread.length) {
+                    var n = unread.length, latest = unread[unread.length - 1];
+                    unread = [];
+                    setTimeout(function () { showPop(latest, n); }, 250);
+                }
+            }
+        });
+        global.addEventListener('pagehide', touchSeen);
+        global.addEventListener('beforeunload', touchSeen);
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+
+    global.CXNotify = {
+        showPop: showPop,
+        hidePop: hidePop,
+        _pollAuto: pollAuto,
+        _pollMessages: pollMessages,
+        _setNextAuto: function (at) { nextAutoAt = at; },
+        _sendNow: function (text) { var m = addPartnerMessage(text || pickAutoText(new Date())); return !!(m && typeof showPop === 'function'); },
+        _cfg: cfg
+    };
 })(window);
