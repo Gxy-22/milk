@@ -512,6 +512,7 @@
             '    <textarea class="cx-cm-ta" id="cxcm-autolines" placeholder="每行一条日常消息，例如：\n吃饭了吗？\n今天累不累？" style="margin-top:6px"></textarea>' +
             '    <div class="cx-cm-hint">内置了 150 句按时间段发送的日常消息；想让它多说自己的话，就在上面每行写一条，保存后会一起挑着发。</div>' +
             '    <div class="cx-cm-row" style="margin-top:8px"><button class="cx-cm-btn ghost sm" id="cxcm-nperm">开启系统通知</button><span id="cxcm-nperm-txt" style="font-size:11px;opacity:.65"></span></div>' +
+            '    <div class="cx-cm-row" style="margin-top:8px"><button class="cx-cm-btn ghost sm" id="cxcm-ntest">现在发一条试试</button><span style="font-size:11px;opacity:.6">立即发一条并弹横幅</span></div>' +
             '    <div class="cx-cm-hint">开启系统通知后，页面在后台时消息会弹手机通知；页面完全关掉时，等你回来梦角会补发你不在期间的问候并弹窗。</div>' +
             '  </div>' +
             '  <button class="cx-cm-btn block" id="cxcm-save" style="margin-top:2px">保存设置</button>' +
@@ -777,6 +778,12 @@
             });
         });
         document.getElementById('cxcm-bgshuffle').addEventListener('click', function () { Lock.shuffle(); });
+        var ntestBtn = document.getElementById('cxcm-ntest');
+        if (ntestBtn) ntestBtn.addEventListener('click', function () {
+            try {
+                if (window.CXNotify && CXNotify._sendNow) CXNotify._sendNow();
+            } catch (e) {}
+        });
         var npermBtn = document.getElementById('cxcm-nperm');
         if (npermBtn) npermBtn.addEventListener('click', function () {
             if (!('Notification' in window)) { notify('此浏览器不支持系统通知', 'error'); return; }
@@ -1966,18 +1973,38 @@
         } catch (e) { return null; }
     }
 
+    var NEXT_KEY = 'cx_notify_next_auto';
+    function readNext() {
+        try { return parseInt(localStorage.getItem(NEXT_KEY) || '0', 10) || 0; } catch (e) { return 0; }
+    }
+    function writeNext(v) {
+        try { localStorage.setItem(NEXT_KEY, String(v)); } catch (e) {}
+    }
+    // first: 首次启动时更快来一条（1~3 分钟），之后按 10~24 分钟
+    function scheduleAuto(first) {
+        var ms = first
+            ? (1 + Math.random() * 2) * 60000
+            : (AUTO_MIN + Math.floor(Math.random() * (AUTO_MAX - AUTO_MIN + 1))) * 60000;
+        nextAutoAt = Date.now() + ms;
+        writeNext(nextAutoAt);
+    }
     function planAuto() {
-        nextAutoAt = Date.now() + (AUTO_MIN + Math.floor(Math.random() * (AUTO_MAX - AUTO_MIN + 1))) * 60000;
+        if (!nextAutoAt) nextAutoAt = readNext();
+        if (!nextAutoAt) scheduleAuto(true);
     }
     function pollAuto() {
         if (!booted) return;
-        if (!isOn('auto')) { if (!nextAutoAt) planAuto(); return; }
-        if (!nextAutoAt) { planAuto(); return; }
+        if (!nextAutoAt) {
+            nextAutoAt = readNext();
+            if (!nextAutoAt) { scheduleAuto(true); return; }
+        }
         if (Date.now() < nextAutoAt) return;
-        planAuto();
+        // 时间到了：没准备好就等下一轮，不重置时间
         if (!appReady()) return;
+        if (!isOn('auto')) { scheduleAuto(false); return; }
         var text = pickAutoText(new Date());
         var m = addPartnerMessage(text);
+        scheduleAuto(false);
         if (m) {
             try { m.__cxShown = true; } catch (e) {}
             showPop(m, 1);
@@ -2017,6 +2044,7 @@
                 if (m) made.push(m);
             }
             if (!made.length) return;
+            scheduleAuto(false);
             var latest = made[made.length - 1];
             if (document.hidden) { unread = unread.concat(made); sysNotify(latest); return; }
             var blocked = chatBlocked();
@@ -2056,6 +2084,7 @@
         touchSeen();
         maybeCatchUp(lastSeen);
         planAuto();
+        if (!nextAutoAt) scheduleAuto(true);
         pollMessages();
         setInterval(pollMessages, POLL_MS);
         setInterval(pollAuto, 30000);
@@ -2070,6 +2099,7 @@
                     unread = [];
                     setTimeout(function () { showPop(latest, n); }, 250);
                 }
+                setTimeout(pollAuto, 1200);
             }
         });
         global.addEventListener('pagehide', touchSeen);
@@ -2085,7 +2115,7 @@
         _pollAuto: pollAuto,
         _pollMessages: pollMessages,
         _setNextAuto: function (at) { nextAutoAt = at; },
-        _sendNow: function (text) { var m = addPartnerMessage(text || pickAutoText(new Date())); return !!(m && typeof showPop === 'function'); },
+        _sendNow: function (text) { var m = addPartnerMessage(text || pickAutoText(new Date())); if (m) { try { m.__cxShown = true; } catch (e) {} showPop(m, 1); } return !!m; },
         _cfg: cfg
     };
 })(window);
