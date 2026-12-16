@@ -196,6 +196,198 @@
         }
     }
 
+    /* ================= 梦角每天自动发朋友圈 ================= */
+    var AUTO_STATE_KEY = 'cx_auto_moments_state';
+    var AUTO_ON_KEY = 'cx_auto_moments_on';
+    var AUTO_POOL = {
+        mood: [
+            '今天的风刚刚好，适合把心事吹散一点。',
+            '没什么大事发生，只是突然想记一笔。',
+            '心情像天气，晴一会儿，又云一会儿。',
+            '把乱七八糟的情绪收好，准备睡觉了。',
+            '突然有点感性，可能是夜太安静。',
+            '今天状态在线，连呼吸都轻快了些。',
+            '给心情放个假，什么都不想，慢慢来。',
+            '有些话不用说完，懂的人自然懂。',
+            '把烦恼折起来，塞进口袋最里面。',
+            '此刻很平静，这种平静来之不易。',
+            '脑子有点放空，像一杯没加糖的茶。',
+            '允许自己偶尔不努力，也没关系。'
+        ],
+        miss: [
+            '不知道你在干嘛，但这一秒我很想你。',
+            '看到好看的云，第一反应是拍下来给你看。',
+            '今天有句话在嘴边转了一整天，还是没说出口。',
+            '如果思念有声音，你现在应该听得很清楚。',
+            '想把今天的好天气分你一半。',
+            '发呆的时候，脑子里全是你。',
+            '有人问我为什么笑，因为想到你了。',
+            '晚一点没关系，我会等你。',
+            '想你的时候，连时间都变慢了。',
+            '今天也在偷偷惦记你，不许知道。',
+            '要是你现在在就好了。',
+            '把想说的话存在这里，等有机会说给你听。'
+        ],
+        daily: [
+            '刚洗完头，整个人都清爽了。',
+            '楼下那家店今天居然没排队，运气不错。',
+            '把桌子收拾干净，心情也跟着敞亮。',
+            '今天走了好多路，脚有点酸但很满足。',
+            '泡了杯热茶，捧着暖手，很治愈。',
+            '窗边晒了会儿太阳，差点睡着。',
+            '换了个新歌单，循环了一下午。',
+            '给绿植浇了水，希望它好好长大。',
+            '今天的袜子少了一只，谜一样的失踪。',
+            '洗了床单，晚上应该会睡得香。',
+            '把手机调静音，享受了一会儿安静。',
+            '路边的小猫又来蹭我了，今天很配合。'
+        ],
+        night: [
+            '夜深了，世界安静得只剩心跳。',
+            '这个点还没睡的人，是不是都有心事。',
+            '关了灯，思绪反而更清醒了。',
+            '把今天收尾，明天再继续吧。',
+            '深夜适合想一些没有答案的问题。',
+            '月亮很亮，适合偷偷许个愿。',
+            '希望梦到好事情，晚安。',
+            '枕头上还有阳光的味道，很好闻。',
+            '这个点醒来，忽然就不困了。',
+            '夜色很软，像被人轻轻抱着。'
+        ],
+        happy: [
+            '今天遇到一件小事，开心了一整天。',
+            '嘴角压不住，那就让它翘着吧。',
+            '好消息要留着，当面告诉你。',
+            '今天运气爆棚，走路都想蹦两下。',
+            '被夸了一句，偷偷高兴了好久。',
+            '心里像开了花，藏都藏不住。',
+            '今天值得记一笔：我很快乐。',
+            '笑到肚子疼，这种日子要多一点。'
+        ],
+        down: [
+            '今天有点累，不想说话，抱抱自己。',
+            '情绪低到谷底，但会慢慢爬上来的。',
+            '有些难过说不清，就先放这儿吧。',
+            '允许自己今天不开心，明天再说。',
+            '被小事戳中了，眼眶有点热。',
+            '累了就歇会儿，不用一直逞强。',
+            '今天不太顺，但还没到放弃的时候。'
+        ],
+        weather: [
+            '今天下雨了，隔着窗听雨声很安心。',
+            '天好蓝，蓝得像洗过一样。',
+            '起了大风，头发被吹得乱七八糟。',
+            '下雪了！捧了一手心，凉凉的很好玩。',
+            '闷热的午后，盼一场痛快的雨。',
+            '傍晚的晚霞烧红了半边天，很好看。',
+            '雾蒙蒙的早晨，像裹了一层纱。'
+        ],
+        food: [
+            '深夜一碗面，治愈了所有不开心。',
+            '今天吃到了想念很久的味道，满足。',
+            '自己煮的饭，虽然简单但很香。',
+            '奶茶点到三分糖，刚刚好。',
+            '吃饱了就犯困，这是幸福的后遗症。',
+            '发现一家好吃的小店，偷偷收藏。'
+        ],
+        work: [
+            '忙了一整天，终于可以坐下来喘口气。',
+            '专注了一下午，效率意外地高。',
+            '把待办一件件划掉的感觉，太爽了。',
+            '卡住的问题忽然想通了，快乐加倍。',
+            '今天也认真努力了，值得表扬一下。'
+        ],
+        cute: [
+            '今天也要记得想我哦，说好了。',
+            '有点无聊，谁来陪我说说话呀。',
+            '想要抱抱，现成的那种。',
+            '我在等你，等到花开也不急。',
+            '哼，今天先不理你了（其实在等你哄）。'
+        ],
+        life: [
+            '慢慢来，比较快。',
+            '把日子过成自己喜欢的样子，就够了。',
+            '不是每件事都要有结果，过程也算数。',
+            '长大就是学会和自己好好相处。',
+            '简单的快乐最难得，珍惜当下。'
+        ],
+        random: [
+            '今天没什么特别的，但我还是想记一下。',
+            '发条动态，证明我还在。',
+            '把此刻的心情打包，寄给未来的自己。',
+            '悄悄路过，留下一个小小的脚印。',
+            '时间过得好快，转眼又是一天。'
+        ]
+    };
+    var AUTO_MOODS = ['开心', '平静', '想念', '疲惫', '治愈', '满足', '茫然', '雀跃', '安静', '温暖', '放空', '感性'];
+    var AUTO_WEATHERS = ['晴', '多云', '小雨', '阴', '微风', '晴转多云', '雪'];
+
+    function autoEnabled() {
+        try { var v = localStorage.getItem(AUTO_ON_KEY); return v === null ? true : v !== '0'; }
+        catch (e) { return true; }
+    }
+    function todayStr() {
+        var d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function autoState() {
+        try { var o = JSON.parse(localStorage.getItem(AUTO_STATE_KEY)); return o && typeof o === 'object' ? o : {}; }
+        catch (e) { return {}; }
+    }
+    function autoSetState(st) {
+        try { localStorage.setItem(AUTO_STATE_KEY, JSON.stringify(st)); } catch (e) {}
+    }
+    function genAutoText(avoid) {
+        var keys = Object.keys(AUTO_POOL);
+        var text = '';
+        for (var attempt = 0; attempt < 15; attempt++) {
+            var grp = AUTO_POOL[pick(keys)];
+            text = pick(grp);
+            if (!avoid || avoid.indexOf(text) < 0) break;
+        }
+        return text;
+    }
+    function makeAutoPost(avoid) {
+        return {
+            id: uid(), author: 'partner', text: toneText(genAutoText(avoid)), images: [],
+            mood: pick(AUTO_MOODS), weather: pick(AUTO_WEATHERS),
+            likes: 0, liked: false, comments: [],
+            createdAt: Date.now() - Math.floor(Math.random() * 5 * 3600 * 1000)
+        };
+    }
+    async function checkAutoPost() {
+        if (!autoEnabled()) return;
+        var today = todayStr();
+        var st = autoState();
+        if (st.date !== today) {
+            st = { date: today, target: 1 + Math.floor(Math.random() * 3), sent: 0 };
+            autoSetState(st);
+        }
+        if ((st.sent || 0) >= st.target) return;
+        await load();
+        var avoid = posts.filter(function (p) { return p.author === 'partner'; }).slice(0, 10).map(function (p) { return p.text; });
+        var need = st.target - (st.sent || 0);
+        for (var i = 0; i < need; i++) posts.push(makeAutoPost(avoid));
+        posts.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+        await save();
+        st.sent = st.target;
+        autoSetState(st);
+        rerender();
+    }
+    function autoPostNow() {
+        return load().then(function () {
+            var avoid = posts.filter(function (p) { return p.author === 'partner'; }).slice(0, 10).map(function (p) { return p.text; });
+            posts.push(makeAutoPost(avoid));
+            posts.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+            return save().then(function () { rerender(); notify('梦角发了一条新动态 ✦', 'success'); });
+        });
+    }
+    function startAutoPost() {
+        setTimeout(checkAutoPost, 3500);
+        setInterval(checkAutoPost, 60 * 1000);
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) checkAutoPost(); });
+    }
+
     /* ---------------- 样式（注入一次） ---------------- */
     function injectStyle() {
         if (document.getElementById('cx-moments-style')) return;
@@ -634,6 +826,12 @@
             '<div class="modal-content">' +
             '  <div class="modal-title"><i class="fas fa-images"></i><span>朋友圈 · 动态</span></div>' +
             '  <div class="cx-moments-wrap">' +
+            '    <div id="cx-auto-bar" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(var(--accent-color-rgb,180,140,255),.08);border:1px solid var(--border-color);border-radius:12px;padding:9px 12px;margin-bottom:12px;font-size:12px;color:var(--text-primary);">' +
+            '      <i class="fas fa-magic" style="color:var(--accent-color);"></i>' +
+            '      <span style="flex:1;min-width:120px;">梦角每天自动发朋友圈（1-3 条）</span>' +
+            '      <button id="cx-auto-toggle" class="cx-moments-btn" style="padding:5px 12px;font-size:12px;"></button>' +
+            '      <button id="cx-auto-test" class="cx-moments-btn" style="padding:5px 12px;font-size:12px;">立刻发一条</button>' +
+            '    </div>' +
             '    <div class="cx-moments-toolbar">' +
             '      <div class="cx-moments-filter">' +
             '        <button class="cx-moments-chip active" data-filter="all">全部</button>' +
@@ -658,6 +856,23 @@
                 renderList(modal);
             });
         });
+        var autoBar = modal.querySelector('#cx-auto-bar');
+        if (autoBar) {
+            var tog = autoBar.querySelector('#cx-auto-toggle');
+            function paintAuto() {
+                if (tog) tog.textContent = autoEnabled() ? '已开启' : '已关闭';
+            }
+            paintAuto();
+            if (tog) tog.addEventListener('click', function () {
+                var on = !autoEnabled();
+                try { localStorage.setItem(AUTO_ON_KEY, on ? '1' : '0'); } catch (e) {}
+                paintAuto();
+                if (on) checkAutoPost();
+                notify(on ? '已开启：梦角每天会自动发朋友圈' : '已关闭自动发圈', 'success');
+            });
+            var testBtn = autoBar.querySelector('#cx-auto-test');
+            if (testBtn) testBtn.addEventListener('click', function () { autoPostNow(); });
+        }
         modal.querySelector('.cx-moments-new').addEventListener('click', function () { openEditor(); });
         modal.querySelector('#cx-m-close').addEventListener('click', function () { close(); });
         modal.querySelector('#cx-m-export').addEventListener('click', exportPosts);
@@ -729,7 +944,7 @@
         var tries = 0;
         var timer = setInterval(function () {
             var hasModal = !!document.getElementById('advanced-modal');
-            if (hasModal) { clearInterval(timer); init(); }
+            if (hasModal) { clearInterval(timer); init(); startAutoPost(); }
             else if (++tries > 60) clearInterval(timer);
         }, 100);
     }
@@ -745,6 +960,8 @@
         close: close,
         init: init,
         exportPosts: exportPosts,
+        autoPostNow: autoPostNow,
+        checkAutoPost: checkAutoPost,
         _genPostComment: genPostComment,
         _genReplyToComment: genReplyToComment
     };
@@ -2271,4 +2488,133 @@
         testPopup: function () { safeNotify(partnerName(), '这是一条测试消息 ✦', partnerAvatar()); },
         requestPermission: requestNotifPermission
     };
+})(window);
+
+/* ================================================================
+ *  关掉网页也能收消息（ntfy 云端推送）· 设置面板
+ * ---------------------------------------------------------------
+ *  显示专属频道号，提供测试推送与 ntfy 安装/订阅指引。
+ *  真正的定时推送由 GitHub Actions（milk-push.yml）在云端执行。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    var TOPIC = 'milk-p31ahir8ensosolp64';
+    var SUB_URL = 'https://ntfy.sh/' + TOPIC;
+    var mInited = false;
+
+    function copyText(text, cb) {
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(function () { cb(true); }, function () { cb(false); });
+            } else {
+                var ta = document.createElement('textarea');
+                ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+                document.body.appendChild(ta); ta.select();
+                try { document.execCommand('copy'); cb(true); } catch (e) { cb(false); }
+                document.body.removeChild(ta);
+            }
+        } catch (e) { cb(false); }
+    }
+
+    function buildModal() {
+        if (mInited || document.getElementById('cx-cloud-modal')) { mInited = true; return; }
+        mInited = true;
+        var m = document.createElement('div');
+        m.className = 'modal';
+        m.id = 'cx-cloud-modal';
+        m.innerHTML = '' +
+            '<div class="modal-content">' +
+            '  <div class="modal-title"><i class="fas fa-cloud"></i><span>关掉网页也收消息</span></div>' +
+            '  <div style="max-height:66vh;overflow-y:auto;padding-right:4px;font-size:13px;color:var(--text-primary);line-height:1.7;">' +
+            '    <div style="background:rgba(var(--accent-color-rgb),0.08);border:1px solid rgba(var(--accent-color-rgb),0.2);border-radius:12px;padding:12px 14px;margin-bottom:14px;">' +
+            '      开启后，即使网页完全关掉，梦角也会每 2 小时给你发一条消息弹窗（带名字和头像）。' +
+            '    </div>' +
+
+            '    <div style="font-weight:600;margin-bottom:6px;">① 手机安装 ntfy（收推送用）</div>' +
+            '    <div style="color:var(--text-secondary);font-size:12px;margin-bottom:12px;">应用商店搜「ntfy」安装；没有的话用浏览器打开 <b style="color:var(--accent-color);">' + SUB_URL + '</b> 也可以。</div>' +
+
+            '    <div style="font-weight:600;margin-bottom:6px;">② 在 ntfy 里订阅这个频道</div>' +
+            '    <div style="display:flex;align-items:center;gap:8px;background:var(--primary-bg);border:1px solid var(--border-color);border-radius:10px;padding:10px 12px;margin-bottom:6px;">' +
+            '      <span id="cx-cloud-topic" style="flex:1;font-family:monospace;font-size:12.5px;word-break:break-all;color:var(--accent-color);">' + TOPIC + '</span>' +
+            '      <button id="cx-cloud-copy" class="modal-btn modal-btn-secondary" style="padding:6px 10px;font-size:12px;">复制</button>' +
+            '    </div>' +
+            '    <div style="color:var(--text-secondary);font-size:12px;margin-bottom:14px;">在 ntfy App 点「+」→ 订阅，粘贴上面这串频道号。这个号别告诉别人，别人知道也会收到。</div>' +
+
+            '    <div style="font-weight:600;margin-bottom:6px;">③ 测试一下能不能收到</div>' +
+            '    <button id="cx-cloud-test" class="modal-btn modal-btn-primary" style="width:100%;margin-bottom:8px;"><i class="fas fa-paper-plane"></i> 发一条测试推送</button>' +
+            '    <div id="cx-cloud-status" style="font-size:12px;color:var(--text-secondary);min-height:18px;"></div>' +
+
+            '    <div style="margin-top:16px;padding-top:12px;border-top:1px dashed var(--border-color);font-size:11.5px;color:var(--text-secondary);">' +
+            '      定时推送由云端免费任务每 2 小时发一条。若一直收不到，请确认：ntfy 已订阅该频道、通知权限已开、云端任务文件（milk-push.yml）已上传到仓库 <b>.github/workflows/</b> 目录。' +
+            '    </div>' +
+            '  </div>' +
+            '  <div class="modal-buttons"><button id="cx-cloud-close" class="modal-btn modal-btn-secondary">关闭</button></div>' +
+            '</div>';
+        document.body.appendChild(m);
+
+        var copyBtn = m.querySelector('#cx-cloud-copy');
+        if (copyBtn) copyBtn.addEventListener('click', function () {
+            copyText(TOPIC, function (ok) {
+                var s = m.querySelector('#cx-cloud-status');
+                if (s) s.textContent = ok ? '已复制频道号 ✓ 去 ntfy 里粘贴订阅' : '复制失败，请长按选中文字手动复制';
+            });
+        });
+        var testBtn = m.querySelector('#cx-cloud-test');
+        if (testBtn) testBtn.addEventListener('click', function () {
+            var s = m.querySelector('#cx-cloud-status');
+            if (s) s.textContent = '正在发送测试推送…';
+            fetch('https://ntfy.sh/' + TOPIC, {
+                method: 'POST',
+                headers: { 'Title': '四哥', 'Tags': 'speech_balloon', 'Icon': 'https://github.com/Gxy-22.png' },
+                body: '这是一条测试推送 ✦ 收到就说明设置成功啦！'
+            }).then(function () {
+                if (s) s.textContent = '已发送 ✓ 看看手机 ntfy 有没有弹出来';
+            }).catch(function (e) {
+                if (s) s.textContent = '发送失败：' + (e && e.message ? e.message : '网络错误');
+            });
+        });
+        var closeBtn = m.querySelector('#cx-cloud-close');
+        if (closeBtn) closeBtn.addEventListener('click', function () {
+            try { hideModal(m); } catch (e) { m.style.display = 'none'; }
+        });
+        m.addEventListener('click', function (e) { if (e.target === m) { try { hideModal(m); } catch (er) { m.style.display = 'none'; } } });
+    }
+
+    function openModal() {
+        buildModal();
+        var m = document.getElementById('cx-cloud-modal');
+        if (!m) return;
+        try { if (typeof showModal === 'function') showModal(m); else m.style.display = 'flex'; } catch (e) { m.style.display = 'flex'; }
+    }
+
+    function addMenuEntry() {
+        var grid = document.querySelector('#settings-modal .settings-grid');
+        if (grid && !document.getElementById('cx-cloud-settings')) {
+            var card = document.createElement('div');
+            card.className = 'settings-card';
+            card.id = 'cx-cloud-settings';
+            card.innerHTML = '<i class="fas fa-cloud"></i><span>关掉也收消息</span>';
+            card.addEventListener('click', openModal);
+            grid.appendChild(card);
+        }
+        var list = document.querySelector('#advanced-modal .settings-item-list');
+        if (list && !document.getElementById('cx-cloud-function')) {
+            var item = document.createElement('div');
+            item.className = 'settings-item';
+            item.id = 'cx-cloud-function';
+            item.innerHTML = '<i class="fas fa-cloud"></i><span>关掉网页也收消息（ntfy）</span>';
+            item.addEventListener('click', openModal);
+            list.appendChild(item);
+        }
+    }
+
+    function boot() {
+        addMenuEntry();
+        setInterval(addMenuEntry, 2000);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+
+    global.CXCloud = { open: openModal, topic: TOPIC, url: SUB_URL };
 })(window);
