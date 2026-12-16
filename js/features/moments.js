@@ -68,6 +68,35 @@
         return arr[Math.floor(Math.random() * arr.length)];
     }
 
+    /* ---- 朋友圈卡片颜色：我 / 梦角各一个，可自定义；存 localStorage，随备份走 ---- */
+    var COLOR_ME_KEY = 'cx_moment_color_me';
+    var COLOR_PARTNER_KEY = 'cx_moment_color_partner';
+    function lsColorGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+    function lsColorSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    function lsColorDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
+    function momentColor(author) {
+        return String(lsColorGet(author === 'me' ? COLOR_ME_KEY : COLOR_PARTNER_KEY, '') || '').trim();
+    }
+    function hexIsDark(hex) {
+        var m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || '').trim());
+        if (!m) return false;
+        var h = m[1];
+        if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+        var r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+        return (0.299 * r + 0.587 * g + 0.114 * b) < 150;
+    }
+    // 根据作者取色，返回可直接写进 style 的字符串；深色底自动切换浅色文字
+    function postStyleFor(author) {
+        var bg = momentColor(author);
+        if (!bg) return '';
+        var s = 'background:' + bg + ';';
+        if (hexIsDark(bg)) {
+            s += 'color:#fff;--text-primary:#fff;--text-secondary:rgba(255,255,255,.78);' +
+                 '--border-color:rgba(255,255,255,.28);--secondary-bg:rgba(0,0,0,.12);';
+        }
+        return s;
+    }
+
     function fmtTime(ts) {
         var d = new Date(ts);
         var now = new Date();
@@ -109,8 +138,16 @@
         { re: /(吃|饭|饿|奶茶|美食|蛋糕|火锅|零食|好吃)/, replies: [
             '吃的什么呀，看起来好好吃', '要好好吃饭哦，别饿着', '给我也留一口 ♡', '看得我都馋了'
         ] },
-        { re: /(想你|喜欢|爱|想念)/, replies: [
-            '我也想你', '我也是 ♡', '被你这句话暖到了', '我一直在想你呀'
+        // 情感表达：需带宾语“你/我”才判定为表白，避免把“过成自己喜欢的样子”误判成“喜欢你”
+        { re: /(想你|好想你|想念你|喜欢你|好喜欢你|我爱你|好爱你|想我了|很想你|在想你|想和你)/, replies: [
+            '我也想你 ♡', '我也是，一直都喜欢你', '被你这么一说，心里暖暖的', '嗯，我也是呢'
+        ] },
+        // 认同 / 生活感悟类：如“把日子过成自己喜欢的样子，就够了”
+        { re: /(说得对|说的对|没错|确实|就是这样|深有体会|同感|过成自己|喜欢的样子|喜欢就好|知足|顺其自然|好好生活|想开了|嗯嗯|对呀|对啊)/, replies: [
+            '对呀，按自己喜欢的方式过就好 ♡',
+            '嗯嗯，你说得对，我记住啦',
+            '是吧，我也是这么想的 ✦',
+            '说得真好，我们一起这样过 ✦'
         ] },
         { re: /(天气|下雨|雨|晴|风|冷|热|雪)/, replies: [
             '天气变了要照顾好自己呀', '不管什么天气，我都在你这边', '记得添衣，别着凉了'
@@ -164,11 +201,24 @@
         return pick(GENERIC_POST);
     }
 
-    // 梦角对"我的评论"的回复：依据我评论的内容
+    // 梦角对"我的评论"的回复：短应答结合正文，其余依据评论本身语义
     function genReplyToComment(commentText, postText) {
-        var hit = matchReply(commentText);
+        var c = String(commentText || '').trim();
+        var pt = String(postText || '').trim();
+        // 1) 评论是纯短应答（“对”“嗯嗯”“确实”…）→ 先抓正文里真正的话题来接，避免“嗯嗯”被当成生活感悟
+        var shortAgree = /^(对|对呀|对啊|嗯|嗯嗯|是的|确实|没错|好|好的|同意|同感|真的|是啊|是呀|哈哈|哈哈哈|有道理)[呀啊啦哈呢嗯。.!！~～\s]*$/;
+        if (shortAgree.test(c)) {
+            if (pt) {
+                var pHit = matchReply(pt);
+                if (pHit) return pick(['嗯嗯，' + pHit, pHit, '对呀，' + pHit]);
+            }
+            return pick(['嗯嗯，你懂我 ♡', '对吧，我也这么想 ✦', '被你这么一说，开心多了']);
+        }
+        // 2) 评论有明确语义（情感/生活感悟/吃/天气等）→ 按关键词回应
+        var hit = matchReply(c);
         if (hit) return hit;
-        var snip = commentText.length > 12 ? commentText.slice(0, 12) + '…' : commentText;
+        // 3) 兜底：轻轻引用原话
+        var snip = c.length > 12 ? c.slice(0, 12) + '…' : c;
         return pick([
             '「' + snip + '」…我也是这么想的',
             '嗯嗯，你说得对',
@@ -400,6 +450,13 @@
             '.cx-moments-chip{padding:7px 13px;border-radius:18px;border:1px solid var(--border-color);background:var(--primary-bg);color:var(--text-secondary);font-size:12px;cursor:pointer;transition:.2s;white-space:nowrap}' +
             '.cx-moments-chip.active{background:var(--accent-color);color:#fff;border-color:var(--accent-color)}' +
             '.cx-moments-new{display:flex;align-items:center;gap:6px;padding:8px 14px;border:none;border-radius:18px;background:var(--accent-color);color:#fff;font-size:12px;cursor:pointer;font-weight:600}' +
+            '.cx-moments-color-set{display:flex;align-items:center;gap:5px;padding:7px 12px;border:1px solid var(--border-color);border-radius:18px;background:var(--primary-bg);color:var(--text-secondary);font-size:12px;cursor:pointer;white-space:nowrap}' +
+            '.cx-moments-color-panel{display:flex;flex-direction:column;gap:12px;padding:4px 2px}' +
+            '.cx-moments-color-row{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--border-color);border-radius:12px;background:var(--primary-bg)}' +
+            '.cx-moments-color-row label{font-size:13px;color:var(--text-primary);flex:1}' +
+            '.cx-moments-color-row input[type=color]{width:44px;height:34px;border:1px solid var(--border-color);border-radius:8px;background:transparent;cursor:pointer;padding:2px}' +
+            '.cx-moments-color-reset{width:100%;padding:10px;border:1px solid var(--border-color);border-radius:12px;background:var(--secondary-bg);color:var(--text-secondary);font-size:13px;cursor:pointer}' +
+            '.cx-moments-color-tip{font-size:11.5px;color:var(--text-secondary);line-height:1.7;margin:0}' +
             '.cx-moments-list{display:flex;flex-direction:column;gap:12px;max-height:60vh;overflow-y:auto;padding-right:2px}' +
             '.cx-moments-post{border:1px solid var(--border-color);background:var(--primary-bg);border-radius:16px;padding:14px;box-shadow:0 2px 10px rgba(0,0,0,.04)}' +
             '.cx-moments-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}' +
@@ -520,7 +577,7 @@
                 '<button class="cx-moments-del danger" data-act="del" title="删除"><i class="fas fa-xmark"></i></button>' +
                 '</div>';
             return '' +
-                '<div class="cx-moments-post" data-id="' + esc(p.id) + '">' +
+                '<div class="cx-moments-post" data-id="' + esc(p.id) + '" style="' + postStyleFor(p.author) + '">' +
                 '  <div class="cx-moments-head">' +
                 '    ' + avatarHtml(p.author) +
                 '    <div class="cx-moments-meta">' +
@@ -628,6 +685,65 @@
         lb.innerHTML = '<img src="' + esc(src) + '">';
         lb.addEventListener('click', function () { lb.remove(); });
         document.body.appendChild(lb);
+    }
+
+    /* ---------------- 朋友圈颜色设置面板 ---------------- */
+    function openColorPanel() {
+        var modal = document.getElementById('cx-moments-modal');
+        if (!modal) return;
+        var content = modal.querySelector('.modal-content');
+        var wrap = modal.querySelector('.cx-moments-wrap');
+        var oldTitle = modal.querySelector('.modal-title span').textContent;
+        modal.querySelector('.modal-title span').textContent = '朋友圈颜色';
+        if (wrap) wrap.style.display = 'none';
+        var panel = document.createElement('div');
+        panel.className = 'cx-moments-wrap cx-moments-color-panel';
+        panel.innerHTML = '' +
+            '<p class="cx-moments-color-tip">给两种朋友圈各选一个背景色，选好后自动保存。文字颜色会根据深浅自动调整。留空（恢复默认）则跟随主题。</p>' +
+            '  <div class="cx-moments-color-row">' +
+            '    <div style="width:12px;height:12px;border-radius:50%;background:#cfe8c3;"></div>' +
+            '    <label>我发的朋友圈</label>' +
+            '    <input type="color" data-who="me" value="' + esc(momentColor('me') || '#cfe8c3') + '">' +
+            '  </div>' +
+            '  <div class="cx-moments-color-row">' +
+            '    <div style="width:12px;height:12px;border-radius:50%;background:#f3d9e6;"></div>' +
+            '    <label>' + esc(nameOf('partner')) + '发的朋友圈</label>' +
+            '    <input type="color" data-who="partner" value="' + esc(momentColor('partner') || '#f3d9e6') + '">' +
+            '  </div>' +
+            '  <button class="cx-m-color-done" style="width:100%;padding:11px;border:none;border-radius:12px;background:var(--accent-color);color:#fff;font-size:13px;font-weight:600;cursor:pointer;"><i class="fas fa-check"></i> 完成</button>' +
+            '  <button class="cx-moments-color-reset"><i class="fas fa-rotate-left"></i> 恢复默认（跟随主题）</button>';
+        content.insertBefore(panel, content.querySelector('.modal-buttons'));
+
+        panel.querySelectorAll('input[type=color]').forEach(function (inp) {
+            inp.addEventListener('input', function () {
+                var who = inp.getAttribute('data-who');
+                lsColorSet(who === 'me' ? COLOR_ME_KEY : COLOR_PARTNER_KEY, inp.value);
+                renderList(modal);
+            });
+        });
+        panel.querySelector('.cx-moments-color-reset').addEventListener('click', function () {
+            lsColorDel(COLOR_ME_KEY);
+            lsColorDel(COLOR_PARTNER_KEY);
+            panel.querySelectorAll('input[type=color]').forEach(function (inp) {
+                inp.value = inp.getAttribute('data-who') === 'me' ? '#cfe8c3' : '#f3d9e6';
+            });
+            notify('已恢复默认颜色 ✦', 'success');
+        });
+
+        var closeBtn = modal.querySelector('#cx-m-close');
+        var exportBtn = modal.querySelector('#cx-m-export');
+        if (exportBtn) exportBtn.style.display = 'none';
+        function cleanup(e) {
+            if (e) e.stopImmediatePropagation();
+            closeBtn.removeEventListener('click', cleanup, true);
+            if (panel.parentNode) panel.parentNode.removeChild(panel);
+            if (wrap) wrap.style.display = '';
+            modal.querySelector('.modal-title span').textContent = oldTitle;
+            if (exportBtn) exportBtn.style.display = '';
+            renderList(modal);
+        }
+        panel.querySelector('.cx-m-color-done').addEventListener('click', cleanup);
+        closeBtn.addEventListener('click', cleanup, true);
     }
 
     function refreshFilters(container) {
@@ -838,6 +954,7 @@
             '        <button class="cx-moments-chip" data-filter="me">我</button>' +
             '        <button class="cx-moments-chip" data-filter="partner">' + esc(nameOf('partner')) + '</button>' +
             '      </div>' +
+            '      <button class="cx-moments-color-set"><i class="fas fa-palette"></i> 颜色</button>' +
             '      <button class="cx-moments-new"><i class="fas fa-plus"></i> 写动态</button>' +
             '    </div>' +
             '    <div class="cx-moments-list"></div>' +
@@ -874,6 +991,7 @@
             if (testBtn) testBtn.addEventListener('click', function () { autoPostNow(); });
         }
         modal.querySelector('.cx-moments-new').addEventListener('click', function () { openEditor(); });
+        modal.querySelector('.cx-moments-color-set').addEventListener('click', function () { openColorPanel(); });
         modal.querySelector('#cx-m-close').addEventListener('click', function () { close(); });
         modal.querySelector('#cx-m-export').addEventListener('click', exportPosts);
         modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
