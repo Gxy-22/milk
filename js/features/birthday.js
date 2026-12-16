@@ -1,0 +1,785 @@
+/**
+ * birthday.js —— 每年不一样的生日特效 · 祝福语 · 纪念日
+ * ---------------------------------------------------------------
+ * 功能：
+ *   1) 可填写「我的生日」「梦角的生日」以及多个纪念日（名称+日期）。
+ *   2) 生日当天进入网站，播放 canvas 特效（旋转蛋糕 + 烟花 + 彩带），
+ *      动画结束后弹出祝福语；「每年的主题/配色/祝福语都不一样」（按年份轮换）。
+ *   3) 梦角和自己各一套（不同称呼、不同口吻的祝福语）。
+ *   4) 纪念日当天同样触发特效并显示"第 N 年"。
+ *   5) 设置页提供「立即预览」，随时看效果。
+ * 存储：settings.cxBirthday = {
+ *         enabled, my:{name,month,day}, partner:{name,month,day},
+ *         anniversaries:[{name,month,day}], shown:{ '2026-my':true } }
+ *       存进 settings → 自动被全量备份打包，导入时随设置一起恢复。
+ * 依赖：settings / saveData / showModal / hideModal / showNotification / getStorageKey
+ */
+(function (global) {
+    'use strict';
+
+    var KEY = 'cxBirthday';
+    var initialized = false;
+    var playing = false;
+
+    /* ---------------- 数据 ---------------- */
+    function defaults() {
+        return {
+            enabled: true,
+            my: { name: '', month: 0, day: 0 },
+            partner: { name: '', month: 0, day: 0 },
+            anniversaries: [],
+            shown: {}
+        };
+    }
+
+    function cfg() {
+        try {
+            if (typeof settings === 'undefined' || !settings) return null;
+            if (!settings[KEY]) settings[KEY] = defaults();
+            var c = settings[KEY];
+            if (!c.my) c.my = { name: '', month: 0, day: 0 };
+            if (!c.partner) c.partner = { name: '', month: 0, day: 0 };
+            if (!Array.isArray(c.anniversaries)) c.anniversaries = [];
+            if (!c.shown || typeof c.shown !== 'object') c.shown = {};
+            if (c.enabled === undefined) c.enabled = true;
+            return c;
+        } catch (e) { return null; }
+    }
+
+    function save() {
+        try {
+            if (typeof saveData === 'function') {
+                var p = saveData();
+                if (p && typeof p.catch === 'function') p.catch(function () {});
+            }
+        } catch (e) {}
+    }
+
+    function notify(msg, type) {
+        if (typeof showNotification === 'function') showNotification(msg, type || 'success');
+    }
+
+    function partnerName() {
+        try {
+            return (typeof settings !== 'undefined' && settings.partnerName) ? settings.partnerName : '梦角';
+        } catch (e) { return '梦角'; }
+    }
+    function myName() {
+        try {
+            return (typeof settings !== 'undefined' && settings.myName) ? settings.myName : '我';
+        } catch (e) { return '我'; }
+    }
+
+    /* ---------------- 每年不同的主题 ---------------- */
+    // 6 套主题，按 年份 % 6 轮换；配不同背景、蛋糕、烟花色与祝福语
+    var THEMES = [
+        {
+            name: '星夜蓝', bg1: '#0b1026', bg2: '#1b2a5e', cake: '#3a4a8f', cream: '#fff3d6',
+            accent: '#ffd166', flames: ['#ff8a3d', '#ffd166', '#ff5d8f'], deco: ['#ffd166', '#7bdff2', '#f7b2ff'],
+            wishes: ['新的一岁，愿你眼里有星河，心里有热爱。', '又长大啦，往后的日子我都在。', '岁月温柔，许你岁岁平安。']
+        },
+        {
+            name: '蜜桃粉', bg1: '#2b0f24', bg2: '#7a2b57', cake: '#cB5c86', cream: '#fff0f4',
+            accent: '#ff8fab', flames: ['#ff5d8f', '#ffc2d1', '#ff8a3d'], deco: ['#ff8fab', '#ffd166', '#fff'],
+            wishes: ['生日快乐呀，今天你是最甜的小孩。', '愿你的每一天都像蛋糕一样甜。', '被爱包围的一岁，继续可可爱爱。']
+        },
+        {
+            name: '薄荷绿', bg1: '#08201c', bg2: '#1c5a4e', cake: '#2f8f7a', cream: '#f0fff6',
+            accent: '#8ef0c8', flames: ['#ffd166', '#8ef0c8', '#ff8a3d'], deco: ['#8ef0c8', '#ffe066', '#b8f2e6'],
+            wishes: ['愿你所愿皆所得，所行皆坦途。', '新的一岁，清爽又顺遂。', '慢慢来，好事都在路上。']
+        },
+        {
+            name: '鎏金黑', bg1: '#0a0a0a', bg2: '#3a2f12', cake: '#2b2b2b', cream: '#fff6d8',
+            accent: '#ffd700', flames: ['#ffd700', '#ff8a3d', '#fff'], deco: ['#ffd700', '#fff3b0', '#c9a227'],
+            wishes: ['生日快乐，愿你光芒万丈。', '这一岁，把日子过成想要的样子。', '你值得所有闪闪发光。']
+        },
+        {
+            name: '星云紫', bg1: '#140b2e', bg2: '#4b2a86', cake: '#6a4bb5', cream: '#f6efff',
+            accent: '#c9a7ff', flames: ['#c9a7ff', '#ff8a3d', '#ffd166'], deco: ['#c9a7ff', '#ffb3e6', '#a0e7ff'],
+            wishes: ['愿你被这个世界温柔以待。', '新的一岁，梦想都开花。', '有我在，你永远不是一个人。']
+        },
+        {
+            name: '暖阳橙', bg1: '#2b1505', bg2: '#8a4510', cake: '#d9792b', cream: '#fff4e0',
+            accent: '#ffb84d', flames: ['#ff8a3d', '#ffd166', '#fff'], deco: ['#ffb84d', '#ff6b6b', '#ffe066'],
+            wishes: ['生日快乐，愿你心里永远有光。', '新的一岁，热气腾腾、闪闪发光。', '愿温暖常伴你左右。']
+        }
+    ];
+
+    function themeForYear(year) {
+        return THEMES[((year % THEMES.length) + THEMES.length) % THEMES.length];
+    }
+
+    /* ---------------- 样式 ---------------- */
+    function injectStyle() {
+        if (document.getElementById('cx-birthday-style')) return;
+        var css = '' +
+            '.cx-bd-card{display:flex;flex-direction:column;gap:8px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:12px 14px;margin:10px 0}' +
+            '.cx-bd-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}' +
+            '.cx-bd-label{font-size:13px;opacity:.85;min-width:74px}' +
+            '.cx-bd-input,.cx-bd-select{background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.15);color:inherit;border-radius:9px;padding:7px 9px;font-size:14px;min-width:0;flex:1}' +
+            '.cx-bd-num{width:62px;flex:none}' +
+            '.cx-bd-btn{border:none;border-radius:10px;padding:8px 14px;font-size:13px;cursor:pointer;background:linear-gradient(135deg,#ff8a3d,#ff5d8f);color:#fff;font-weight:600}' +
+            '.cx-bd-btn.ghost{background:rgba(255,255,255,.1)}' +
+            '.cx-bd-btn.small{padding:5px 10px;font-size:12px}' +
+            '.cx-bd-list{display:flex;flex-direction:column;gap:8px;margin:8px 0}' +
+            '.cx-bd-item{display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(255,255,255,.05);border-radius:10px;padding:8px 10px;font-size:13px}' +
+            '.cx-bd-hint{font-size:12px;opacity:.6;line-height:1.6}' +
+            '.cx-bd-toggle{display:flex;align-items:center;justify-content:space-between;padding:8px 0;font-size:14px}' +
+            /* 特效层 */
+            '#cx-bd-fx{position:fixed;inset:0;z-index:100000;display:none;background:#000}' +
+            '#cx-bd-fx canvas{position:absolute;inset:0;width:100%;height:100%}' +
+            '#cx-bd-fx .cx-bd-tap{position:absolute;inset:0;z-index:2}' +
+            /* 祝福语弹窗 */
+            '#cx-bd-wish{position:fixed;inset:0;z-index:100001;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);padding:24px;backdrop-filter:blur(4px)}' +
+            '.cx-bd-wish-card{position:relative;width:100%;max-width:420px;border-radius:24px;padding:30px 24px 26px;text-align:center;color:#fff;box-shadow:0 24px 70px rgba(0,0,0,.5);overflow:hidden}' +
+            '.cx-bd-wish-card:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 50% -10%,rgba(255,255,255,.25),transparent 60%)}' +
+            '.cx-bd-wish-emoji{font-size:62px;line-height:1;filter:drop-shadow(0 6px 14px rgba(0,0,0,.35));animation:cx-bd-bob 2.2s ease-in-out infinite}' +
+            '.cx-bd-wish-title{font-size:22px;font-weight:800;margin:14px 0 6px;letter-spacing:1px}' +
+            '.cx-bd-wish-sub{font-size:13px;opacity:.85;margin-bottom:16px}' +
+            '.cx-bd-wish-text{font-size:16px;line-height:1.8;margin:0 auto 22px;max-width:340px;position:relative;z-index:1}' +
+            '.cx-bd-wish-from{font-size:13px;opacity:.8;margin-top:-10px;margin-bottom:20px}' +
+            '@keyframes cx-bd-bob{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-10px) rotate(4deg)}}';
+        var st = document.createElement('style');
+        st.id = 'cx-bd-style';
+        st.textContent = css;
+        document.head.appendChild(st);
+    }
+
+    /* ---------------- 主体设置面板 ---------------- */
+    function buildModal() {
+        if (document.getElementById('cx-bd-modal')) return;
+        var modal = document.createElement('div');
+        modal.id = 'cx-bd-modal';
+        modal.className = 'modal';
+        modal.style.display = 'none';
+        modal.innerHTML =
+            '<div class="modal-content" style="max-width:520px;max-height:86vh;overflow-y:auto">' +
+            '  <div class="modal-header"><h3 style="margin:0">🎂 生日 & 纪念日</h3>' +
+            '    <button class="modal-close-btn" id="cx-bd-close" aria-label="关闭">&times;</button></div>' +
+            '  <div class="modal-body" style="padding-top:10px">' +
+
+            '    <div class="cx-bd-toggle"><span>生日特效开关</span>' +
+            '      <button class="cx-bd-btn small" id="cx-bd-toggle-btn">开</button></div>' +
+
+            '    <div class="cx-bd-card">' +
+            '      <div class="cx-bd-label" style="font-weight:700">🎈 我的生日</div>' +
+            '      <div class="cx-bd-row">' +
+            '        <input class="cx-bd-input" id="cx-bd-my-name" placeholder="称呼（可留空）">' +
+            '        <input class="cx-bd-input cx-bd-num" id="cx-bd-my-m" type="number" min="1" max="12" placeholder="月">' +
+            '        <input class="cx-bd-input cx-bd-num" id="cx-bd-my-d" type="number" min="1" max="31" placeholder="日">' +
+            '      </div>' +
+            '      <div class="cx-bd-row"><button class="cx-bd-btn small" data-preview="my">预览我的特效</button></div>' +
+            '    </div>' +
+
+            '    <div class="cx-bd-card">' +
+            '      <div class="cx-bd-label" style="font-weight:700">💗 ' + esc(partnerName()) + '的生日</div>' +
+            '      <div class="cx-bd-row">' +
+            '        <input class="cx-bd-input" id="cx-bd-pa-name" placeholder="称呼（可留空）">' +
+            '        <input class="cx-bd-input cx-bd-num" id="cx-bd-pa-m" type="number" min="1" max="12" placeholder="月">' +
+            '        <input class="cx-bd-input cx-bd-num" id="cx-bd-pa-d" type="number" min="1" max="31" placeholder="日">' +
+            '      </div>' +
+            '      <div class="cx-bd-row"><button class="cx-bd-btn small" data-preview="partner">预览' + esc(partnerName()) + '的特效</button></div>' +
+            '    </div>' +
+
+            '    <div class="cx-bd-card">' +
+            '      <div class="cx-bd-label" style="font-weight:700">📅 纪念日</div>' +
+            '      <div class="cx-bd-row">' +
+            '        <input class="cx-bd-input" id="cx-bd-an-name" placeholder="名称，如：在一起">' +
+            '        <input class="cx-bd-input cx-bd-num" id="cx-bd-an-m" type="number" min="1" max="12" placeholder="月">' +
+            '        <input class="cx-bd-input cx-bd-num" id="cx-bd-an-d" type="number" min="1" max="31" placeholder="日">' +
+            '        <button class="cx-bd-btn small" id="cx-bd-an-add">添加</button>' +
+            '      </div>' +
+            '      <div class="cx-bd-list" id="cx-bd-an-list"></div>' +
+            '    </div>' +
+
+            '    <div class="cx-bd-hint">说明：生日按「月 / 日」每年重复；到了那天打开网站会自动播放特效并弹出祝福语。每一年的主题配色和祝福语都不同 🎉 纪念日从你填的那一年开始算"第 N 年"。</div>' +
+
+            '    <div class="cx-bd-row" style="margin-top:14px;justify-content:flex-end">' +
+            '      <button class="cx-bd-btn" id="cx-bd-save">保存设置</button>' +
+            '    </div>' +
+            '  </div>' +
+            '</div>';
+        document.body.appendChild(modal);
+
+        document.getElementById('cx-bd-close').addEventListener('click', function () { close(); });
+        modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
+        document.getElementById('cx-bd-save').addEventListener('click', saveFromUI);
+        document.getElementById('cx-bd-toggle-btn').addEventListener('click', function () {
+            var c = cfg(); if (!c) return;
+            c.enabled = !c.enabled;
+            this.textContent = c.enabled ? '开' : '关';
+            save();
+        });
+        document.getElementById('cx-bd-an-add').addEventListener('click', addAnniversaryFromUI);
+
+        modal.querySelectorAll('[data-preview]').forEach(function (b) {
+            b.addEventListener('click', function () { preview(this.getAttribute('data-preview')); });
+        });
+    }
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c];
+        });
+    }
+
+    function fillUI() {
+        var c = cfg(); if (!c) return;
+        var set = function (id, v) { var el = document.getElementById(id); if (el) el.value = (v || ''); };
+        set('cx-bd-my-name', c.my.name);
+        set('cx-bd-my-m', c.my.month || '');
+        set('cx-bd-my-d', c.my.day || '');
+        set('cx-bd-pa-name', c.partner.name);
+        set('cx-bd-pa-m', c.partner.month || '');
+        set('cx-bd-pa-d', c.partner.day || '');
+        var tg = document.getElementById('cx-bd-toggle-btn');
+        if (tg) tg.textContent = c.enabled ? '开' : '关';
+        renderAnnList();
+    }
+
+    function renderAnnList() {
+        var c = cfg(); if (!c) return;
+        var box = document.getElementById('cx-bd-an-list'); if (!box) return;
+        box.innerHTML = '';
+        if (!c.anniversaries.length) {
+            box.innerHTML = '<div class="cx-bd-hint">还没有纪念日，添加一个吧～</div>';
+            return;
+        }
+        c.anniversaries.forEach(function (a, i) {
+            var row = document.createElement('div');
+            row.className = 'cx-bd-item';
+            row.innerHTML = '<span>' + esc(a.name) + ' · ' + a.month + '月' + a.day + '日' +
+                ' <small style="opacity:.6">(' + yearCount(a) + ')</small></span>' +
+                '<button class="cx-bd-btn ghost small" data-del="' + i + '">删除</button>';
+            box.appendChild(row);
+        });
+        box.querySelectorAll('[data-del]').forEach(function (b) {
+            b.addEventListener('click', function () {
+                var c2 = cfg(); if (!c2) return;
+                c2.anniversaries.splice(parseInt(this.getAttribute('data-del'), 10), 1);
+                save(); renderAnnList();
+            });
+        });
+    }
+
+    function yearCount(a) {
+        var y = new Date().getFullYear();
+        // 若设置的日期还没到，按"去年"起算，显示"第 N 年"
+        var now = new Date();
+        var passed = (now.getMonth() + 1 > a.month) || (now.getMonth() + 1 === a.month && now.getDate() >= a.day);
+        var n = y - (a.year || y) + (passed ? 1 : 0);
+        if (n < 1) n = 1;
+        return '第 ' + n + ' 年';
+    }
+
+    function addAnniversaryFromUI() {
+        var c = cfg(); if (!c) return;
+        var name = (document.getElementById('cx-bd-an-name').value || '').trim();
+        var m = parseInt(document.getElementById('cx-bd-an-m').value, 10);
+        var d = parseInt(document.getElementById('cx-bd-an-d').value, 10);
+        if (!name) { notify('请填纪念日名称', 'warning'); return; }
+        if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= 31)) { notify('请填正确的月和日', 'warning'); return; }
+        c.anniversaries.push({ name: name, month: m, day: d, year: new Date().getFullYear() });
+        save();
+        document.getElementById('cx-bd-an-name').value = '';
+        document.getElementById('cx-bd-an-m').value = '';
+        document.getElementById('cx-bd-an-d').value = '';
+        renderAnnList();
+        notify('已添加纪念日', 'success');
+    }
+
+    function saveFromUI() {
+        var c = cfg(); if (!c) return;
+        var val = function (id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; };
+        var num = function (id) { var n = parseInt(val(id), 10); return (n >= 1 && n <= 31) ? n : 0; };
+        c.my.name = val('cx-bd-my-name');
+        c.my.month = Math.min(12, num('cx-bd-my-m'));
+        c.my.day = num('cx-bd-my-d');
+        c.partner.name = val('cx-bd-pa-name');
+        c.partner.month = Math.min(12, num('cx-bd-pa-m'));
+        c.partner.day = num('cx-bd-pa-d');
+        save();
+        notify('已保存 🎂', 'success');
+    }
+
+    function open() {
+        injectStyle();
+        buildModal();
+        fillUI();
+        var modal = document.getElementById('cx-bd-modal');
+        if (typeof showModal === 'function') showModal(modal);
+        else modal.style.display = 'flex';
+    }
+    function close() {
+        var modal = document.getElementById('cx-bd-modal'); if (!modal) return;
+        if (typeof hideModal === 'function') hideModal(modal);
+        else modal.style.display = 'none';
+    }
+
+    /* ---------------- 菜单入口 ---------------- */
+    function addMenuEntry() {
+        var list = document.querySelector('#advanced-modal .settings-item-list');
+        if (list && !document.getElementById('birthday-function')) {
+            var item = document.createElement('div');
+            item.className = 'settings-item';
+            item.id = 'birthday-function';
+            item.innerHTML = '<i class="fas fa-birthday-cake"></i><span>生日 & 纪念日</span>';
+            item.addEventListener('click', open);
+            list.appendChild(item);
+        }
+        var grid = document.querySelector('#settings-modal .settings-grid');
+        if (grid && !document.getElementById('birthday-settings')) {
+            var card = document.createElement('div');
+            card.className = 'settings-card';
+            card.id = 'birthday-settings';
+            card.innerHTML = '<i class="fas fa-birthday-cake"></i><span>生日特效</span>';
+            card.addEventListener('click', open);
+            grid.appendChild(card);
+        }
+    }
+
+    /* ---------------- 今日命中检测 ---------------- */
+    function todayMD() {
+        var d = new Date();
+        return { m: d.getMonth() + 1, d: d.getDate(), y: d.getFullYear() };
+    }
+    function match(a, t) { return a && a.month === t.m && a.day === t.d; }
+
+    function findToday() {
+        var c = cfg(); if (!c || c.enabled === false) return null;
+        var t = todayMD();
+        if (match(c.my, t)) return { kind: 'my', who: c.my.name || myName(), key: 'my' };
+        if (match(c.partner, t)) return { kind: 'partner', who: c.partner.name || partnerName(), key: 'partner' };
+        for (var i = 0; i < c.anniversaries.length; i++) {
+            var a = c.anniversaries[i];
+            if (match(a, t)) return { kind: 'anniversary', who: a.name, key: 'an' + i, year: yearCount(a) };
+        }
+        return null;
+    }
+
+    function alreadyShown(hit, t) {
+        var c = cfg(); if (!c) return false;
+        return !!c.shown[t.y + '-' + hit.key];
+    }
+    function markShown(hit, t) {
+        var c = cfg(); if (!c) return;
+        c.shown[t.y + '-' + hit.key] = true;
+        save();
+    }
+
+    /* ---------------- 特效：旋转蛋糕 + 烟花 + 彩带 ---------------- */
+    function ensureFxLayer() {
+        var layer = document.getElementById('cx-bd-fx');
+        if (!layer) {
+            layer = document.createElement('div');
+            layer.id = 'cx-bd-fx';
+            layer.innerHTML = '<canvas id="cx-bd-canvas"></canvas><div class="cx-bd-tap" id="cx-bd-tap"></div>';
+            document.body.appendChild(layer);
+        }
+        return layer;
+    }
+
+    function playFx(theme, onDone) {
+        playing = true;
+        var layer = ensureFxLayer();
+        layer.style.display = 'block';
+        var canvas = document.getElementById('cx-bd-canvas');
+        var ctx = canvas.getContext('2d');
+        var W = 0, H = 0, dpr = Math.min(2, global.devicePixelRatio || 1);
+        function resize() {
+            W = layer.clientWidth; H = layer.clientHeight;
+            canvas.width = W * dpr; canvas.height = H * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        resize();
+        global.addEventListener('resize', resize, { once: false });
+
+        var particles = [];
+        var ribbons = [];
+        var start = performance.now();
+        var DURATION = 5200;
+
+        function spawnFirework() {
+            var cx = W * (0.2 + Math.random() * 0.6);
+            var cy = H * (0.18 + Math.random() * 0.35);
+            var color = theme.flames[Math.floor(Math.random() * theme.flames.length)];
+            var n = 34;
+            for (var i = 0; i < n; i++) {
+                var ang = (Math.PI * 2 * i) / n;
+                var sp = 2.5 + Math.random() * 4;
+                particles.push({
+                    x: cx, y: cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
+                    life: 1, color: theme.deco[Math.floor(Math.random() * theme.deco.length)],
+                    r: 1.5 + Math.random() * 2.2
+                });
+            }
+            // 一颗主星
+            for (var j = 0; j < 6; j++) {
+                particles.push({
+                    x: cx, y: cy, vx: (Math.random() - 0.5) * 6, vy: (Math.random() - 0.5) * 6,
+                    life: 1, color: color, r: 2 + Math.random() * 2
+                });
+            }
+        }
+
+        function spawnRibbon() {
+            ribbons.push({
+                x: Math.random() * W, y: -20, vy: 1.2 + Math.random() * 2,
+                vx: (Math.random() - 0.5) * 1.2, rot: Math.random() * Math.PI,
+                vr: (Math.random() - 0.5) * 0.15, w: 5 + Math.random() * 5,
+                color: theme.deco[Math.floor(Math.random() * theme.deco.length)]
+            });
+        }
+
+        function drawCake(t) {
+            var cx = W / 2;
+            var baseY = H * 0.72;
+            var scale = Math.min(W, H) / 420;
+            if (scale < 0.6) scale = 0.6;
+            var rw = 120 * scale;   // 椭圆半径 X
+            var rh = 30 * scale;    // 椭圆半径 Y（透视）
+            var layers = 3;
+            var layerH = 46 * scale;
+
+            // 转盘阴影
+            ctx.save();
+            ctx.globalAlpha = 0.35;
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.ellipse(cx, baseY + 14 * scale, rw * 1.25, rh * 1.1, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            // 从下到上画每层蛋糕
+            for (var L = layers - 1; L >= 0; L--) {
+                var topY = baseY - L * layerH;
+                var w = rw * (1 - L * 0.12);
+                var h = rh * (1 - L * 0.12);
+                // 侧面
+                var grad = ctx.createLinearGradient(cx - w, 0, cx + w, 0);
+                grad.addColorStop(0, shade(theme.cake, -28));
+                grad.addColorStop(0.5, theme.cake);
+                grad.addColorStop(1, shade(theme.cake, -40));
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.moveTo(cx - w, topY);
+                ctx.lineTo(cx - w, topY - layerH + 6 * scale);
+                ctx.ellipse(cx, topY - layerH + 6 * scale, w, h, 0, Math.PI, 0, true);
+                ctx.lineTo(cx + w, topY);
+                ctx.closePath();
+                ctx.fill();
+                // 顶面奶油
+                ctx.fillStyle = theme.cream;
+                ctx.beginPath();
+                ctx.ellipse(cx, topY - layerH + 6 * scale, w, h, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // 奶油边缘高光
+                ctx.strokeStyle = 'rgba(255,255,255,.5)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+
+            // 顶层装饰：随 t 旋转的星星/糖果（伪 3D）
+            var topY = baseY - (layers - 1) * layerH - layerH + 6 * scale;
+            var tw = rw * (1 - (layers - 1) * 0.12);
+            var th = rh * (1 - (layers - 1) * 0.12);
+            var dots = 12;
+            var spin = t * 0.0016;
+            for (var i = 0; i < dots; i++) {
+                var ang = spin + (Math.PI * 2 * i) / dots;
+                var x = cx + Math.cos(ang) * tw * 0.82;
+                var depth = Math.sin(ang); // -1 后 1 前
+                var y = topY + depth * th * 0.7;
+                var size = (3 + (depth + 1) * 1.6) * scale;
+                ctx.globalAlpha = 0.65 + (depth + 1) * 0.17;
+                drawStar(ctx, x, y, size, theme.deco[i % theme.deco.length]);
+            }
+            ctx.globalAlpha = 1;
+
+            // 蜡烛（3 根）+ 火焰
+            var candleCount = 3;
+            for (var k = 0; k < candleCount; k++) {
+                var ccx = cx + (k - 1) * 26 * scale;
+                var cTop = topY - 46 * scale;
+                // 蜡烛身
+                ctx.fillStyle = k % 2 ? theme.accent : '#fff';
+                ctx.fillRect(ccx - 5 * scale, cTop, 10 * scale, 46 * scale);
+                // 条纹
+                ctx.fillStyle = 'rgba(255,255,255,.35)';
+                for (var s = 0; s < 3; s++) ctx.fillRect(ccx - 5 * scale, cTop + (10 + s * 13) * scale, 10 * scale, 4 * scale);
+                // 火焰
+                var flick = Math.sin(t * 0.012 + k * 2) * 2 * scale;
+                var fx = ccx;
+                var fy = cTop - 12 * scale;
+                var fg = ctx.createRadialGradient(fx, fy, 0, fx, fy, 16 * scale);
+                fg.addColorStop(0, 'rgba(255,255,200,.95)');
+                fg.addColorStop(0.4, theme.flames[k % theme.flames.length]);
+                fg.addColorStop(1, 'rgba(255,120,0,0)');
+                ctx.fillStyle = fg;
+                ctx.beginPath();
+                ctx.ellipse(fx, fy + flick * 0.3, 9 * scale, (14 + flick) * scale, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function frame(now) {
+            var t = now - start;
+            // 背景渐变（随时间微微流动）
+            var g = ctx.createLinearGradient(0, 0, 0, H);
+            g.addColorStop(0, theme.bg1);
+            g.addColorStop(1, theme.bg2);
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, W, H);
+
+            // 星点背景
+            ctx.fillStyle = 'rgba(255,255,255,.5)';
+            for (var s = 0; s < 40; s++) {
+                var sx = (s * 137.5) % W;
+                var sy = (s * 93.7 + t * 0.01) % H;
+                var tw = 0.4 + 0.6 * Math.abs(Math.sin(t * 0.002 + s));
+                ctx.globalAlpha = tw * 0.6;
+                ctx.fillRect(sx, sy, 1.6, 1.6);
+            }
+            ctx.globalAlpha = 1;
+
+            // 定时发射烟花
+            if (Math.random() < 0.06 && t < DURATION - 800) spawnFirework();
+            if (Math.random() < 0.5) spawnRibbon();
+
+            // 粒子
+            for (var i = particles.length - 1; i >= 0; i--) {
+                var p = particles[i];
+                p.x += p.vx; p.y += p.vy;
+                p.vy += 0.045; p.vx *= 0.99; p.vy *= 0.99;
+                p.life -= 0.012;
+                if (p.life <= 0) { particles.splice(i, 1); continue; }
+                ctx.globalAlpha = Math.max(0, p.life);
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+
+            // 彩带
+            for (var r = ribbons.length - 1; r >= 0; r--) {
+                var rb = ribbons[r];
+                rb.x += rb.vx + Math.sin(t * 0.003 + rb.rot) * 0.6;
+                rb.y += rb.vy; rb.rot += rb.vr;
+                if (rb.y > H + 20) { ribbons.splice(r, 1); continue; }
+                ctx.save();
+                ctx.translate(rb.x, rb.y); ctx.rotate(rb.rot);
+                ctx.fillStyle = rb.color;
+                ctx.fillRect(-rb.w / 2, -rb.w, rb.w, rb.w * 2);
+                ctx.restore();
+            }
+
+            drawCake(t);
+
+            if (t < DURATION) {
+                requestAnimationFrame(frame);
+            } else {
+                layer.style.display = 'none';
+                playing = false;
+                if (typeof onDone === 'function') onDone();
+            }
+        }
+        requestAnimationFrame(frame);
+
+        // 点一下可跳过
+        var tap = document.getElementById('cx-bd-tap');
+        var skip = function () {
+            if (!playing) return;
+            playing = false;
+            layer.style.display = 'none';
+            tap.removeEventListener('click', skip);
+            if (typeof onDone === 'function') onDone();
+        };
+        tap.addEventListener('click', skip);
+    }
+
+    function drawStar(ctx, x, y, r, color) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (var i = 0; i < 10; i++) {
+            var ang = (Math.PI / 5) * i - Math.PI / 2;
+            var rr = (i % 2 === 0) ? r : r * 0.45;
+            var px = Math.cos(ang) * rr, py = Math.sin(ang) * rr;
+            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+    }
+
+    function shade(hex, amt) {
+        try {
+            var c = hex.replace('#', '');
+            if (c.length === 3) c = c[0] + c[0] + c[1] + c[1] + c[2] + c[2];
+            var num = parseInt(c, 16);
+            var r = Math.max(0, Math.min(255, (num >> 16) + amt));
+            var g = Math.max(0, Math.min(255, ((num >> 8) & 0xff) + amt));
+            var b = Math.max(0, Math.min(255, (num & 0xff) + amt));
+            return 'rgb(' + r + ',' + g + ',' + b + ')';
+        } catch (e) { return hex; }
+    }
+
+    /* ---------------- 用 SVG 画图标（避免部分机型 emoji 显示成方框）---------------- */
+    function wishIcon(kind, theme) {
+        var a = theme.accent, d0 = theme.deco[0], f = theme.flames[0];
+        if (kind === 'heart') {
+            return '<svg width="66" height="66" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">' +
+                '<path d="M32 56 C10 42 4 30 4 21 C4 12 12 6 21 6 C27 6 31 9 32 14 C33 9 37 6 43 6 C52 6 60 12 60 21 C60 30 54 42 32 56 Z" fill="' + f + '"/>' +
+                '<path d="M32 50 C18 39 13 29 13 22 C13 16 18 12 23 12 C27 12 30 14 32 18 C34 14 37 12 41 12 C46 12 51 16 51 22 C51 29 46 39 32 50 Z" fill="' + a + '"/>' +
+                '<path d="M20 22 q4 -6 9 -2" stroke="rgba(255,255,255,.7)" stroke-width="2.4" fill="none" stroke-linecap="round"/>' +
+                '</svg>';
+        }
+        // 蛋糕：奶油 + 蜡烛 + 火焰
+        return '<svg width="66" height="66" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">' +
+            '<rect x="14" y="34" width="36" height="22" rx="3" fill="' + shade(theme.cake, -10) + '"/>' +
+            '<rect x="17" y="30" width="30" height="6" rx="3" fill="' + theme.cream + '"/>' +
+            '<rect x="14" y="40" width="36" height="3" fill="' + d0 + '" opacity=".55"/>' +
+            '<rect x="30" y="16" width="4" height="13" fill="' + theme.cream + '"/>' +
+            '<rect x="30" y="16" width="4" height="4" fill="' + d0 + '"/>' +
+            '<path d="M32 8 C35 11 35 14 32 16 C29 14 29 11 32 8 Z" fill="' + f + '"/>' +
+            '<circle cx="24" cy="27" r="2" fill="' + a + '"/>' +
+            '<circle cx="40" cy="27" r="2" fill="' + d0 + '"/>' +
+            '</svg>';
+    }
+
+    /* ---------------- 祝福语弹窗 ---------------- */
+    function showWish(hit) {
+        injectStyle();
+        var year = new Date().getFullYear();
+        var theme = themeForYear(year);
+        var text;
+        if (hit.kind === 'anniversary') {
+            var AN = [
+                '又和你走过一年，往后的日子也想一直在一起。',
+                '我们的故事，还在继续写下去。',
+                '谢谢你，让每个日子都值得纪念。',
+                '第 {y} 年了，初心未改。'
+            ];
+            text = AN[year % AN.length].replace('{y}', hit.year || 'N');
+        } else if (hit.kind === 'partner') {
+            var P = [
+                '生日快乐呀，{n}。遇见你的每一天，都像在过节。',
+                '{n}，新的一岁，我想继续陪着你，哪儿都不去。',
+                '祝我最喜欢的{n}生日快乐，愿你想要的都拥有。',
+                '{n}，今天你最大！往后余生，我都在。'
+            ];
+            text = P[year % P.length].replace(/\{n\}/g, hit.who);
+        } else {
+            var M = [
+                '生日快乐，{n}！新的一岁，愿你被世界温柔以待。',
+                '{n}，又长大啦，愿你眼里有光、心里有梦。',
+                '祝{n}生日快乐，所愿皆所得，所行皆坦途。',
+                '{n}，新的一岁，我会一直陪着你呀。'
+            ];
+            text = M[year % M.length].replace(/\{n\}/g, hit.who);
+        }
+
+        var title = hit.kind === 'anniversary' ? (hit.who + ' · ' + (hit.year || ''))
+            : (hit.kind === 'partner' ? (hit.who + ' 生日快乐') : (hit.who + ' 生日快乐'));
+        var iconSvg = wishIcon(hit.kind === 'anniversary' ? 'heart' : 'cake', theme);
+        var from = hit.kind === 'partner' ? ('—— ' + hit.who) : ('—— ' + partnerName() + ' 祝');
+
+        var box = document.getElementById('cx-bd-wish');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'cx-bd-wish';
+            document.body.appendChild(box);
+        }
+        box.innerHTML =
+            '<div class="cx-bd-wish-card" style="background:linear-gradient(150deg,' + theme.bg2 + ',' + theme.bg1 + ')">' +
+            '  <div class="cx-bd-wish-emoji">' + iconSvg + '</div>' +
+            '  <div class="cx-bd-wish-title">' + esc(title) + '</div>' +
+            '  <div class="cx-bd-wish-sub">' + year + ' · ' + theme.name + ' 特别版</div>' +
+            '  <p class="cx-bd-wish-text">' + esc(text) + '</p>' +
+            '  <div class="cx-bd-wish-from">' + esc(from) + '</div>' +
+            '  <button class="cx-bd-btn" id="cx-bd-wish-ok">收下祝福 ♡</button>' +
+            '</div>';
+        box.style.display = 'flex';
+        // 祝福语弹出时再来一轮小烟花
+        document.getElementById('cx-bd-wish-ok').addEventListener('click', function () {
+            box.style.display = 'none';
+        });
+        box.onclick = function (e) { if (e.target === box) box.style.display = 'none'; };
+    }
+
+    /* ---------------- 预览 ---------------- */
+    function preview(kind) {
+        injectStyle();
+        var c = cfg();
+        var year = new Date().getFullYear();
+        var theme = themeForYear(year);
+        var hit;
+        if (kind === 'my') {
+            hit = { kind: 'my', who: (c && c.my.name) || myName() };
+        } else if (kind === 'anniversary') {
+            hit = { kind: 'anniversary', who: '我们的纪念日', year: '1' };
+        } else {
+            hit = { kind: 'partner', who: (c && c.partner.name) || partnerName() };
+        }
+        close();
+        playFx(theme, function () { showWish(hit); });
+    }
+
+    /* ---------------- 当天自动触发 ---------------- */
+    function scheduleAuto() {
+        var started = Date.now();
+        (function check() {
+            if (Date.now() - started > 180000) return;
+            var splash = document.getElementById('splash-declaration');
+            var splashBlocking = !!(splash && splash.style.display !== 'none' && !splash.classList.contains('splash-fade-out'));
+            var welcome = document.getElementById('welcome-animation');
+            var welcomeBlocking = !!(welcome && welcome.style.display !== 'none' && !welcome.classList.contains('hidden'));
+            var hasChat = document.getElementById('chat-container') && typeof messages !== 'undefined';
+            if (splashBlocking || welcomeBlocking || !hasChat) { setTimeout(check, 400); return; }
+            // 数据是否已加载（settings 有内容）
+            try {
+                if (typeof settings === 'undefined' || !settings || Object.keys(settings).length === 0) {
+                    setTimeout(check, 400); return;
+                }
+            } catch (e) { setTimeout(check, 400); return; }
+
+            var t = todayMD();
+            var hit = findToday();
+            if (hit && !alreadyShown(hit, t)) {
+                markShown(hit, t);
+                setTimeout(function () {
+                    if (playing) return;
+                    playFx(themeForYear(t.y), function () { showWish(hit); });
+                }, 2600); // 与进场消息错开
+            }
+        })();
+    }
+
+    /* ---------------- 启动 ---------------- */
+    function bootstrap() {
+        var tries = 0;
+        var timer = setInterval(function () {
+            var hasModal = !!document.getElementById('advanced-modal');
+            if (hasModal) { clearInterval(timer); injectStyle(); buildModal(); addMenuEntry(); }
+            else if (++tries > 80) clearInterval(timer);
+        }, 100);
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', scheduleAuto);
+        } else {
+            scheduleAuto();
+        }
+    }
+
+    global.Birthday = {
+        open: open,
+        close: close,
+        preview: preview,
+        playFx: playFx,
+        showWish: showWish,
+        findToday: findToday,
+        cfg: cfg
+    };
+    bootstrap();
+})(window);
