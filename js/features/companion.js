@@ -48,6 +48,16 @@
                 sessions: [],        // { id, task, minutes, ts, mood, note, images:[] }
                 lastGoal: 25,
                 showBuddy: true
+            },
+            sleep: {
+                records: [],         // { id, date, bed, wake, minutes, quality, dream, note }
+                lullabyOn: false,    // 入眠小曲开关
+                lullaby: 'rain'      // rain / waves / night / piano
+            },
+            play: {
+                plays: [],           // { id, game, ts, score }
+                minesLevel: '9-9-10',
+                boatBest: 0
             }
         };
     }
@@ -58,7 +68,7 @@
             if (!settings[KEY]) settings[KEY] = defaults();
             var c = settings[KEY];
             var d = defaults();
-            ['buddy', 'quotes', 'lock', 'study'].forEach(function (k) {
+            ['buddy', 'quotes', 'lock', 'study', 'sleep', 'play'].forEach(function (k) {
                 if (!c[k] || typeof c[k] !== 'object') c[k] = d[k];
                 else Object.keys(d[k]).forEach(function (kk) {
                     if (c[k][kk] === undefined) c[k][kk] = d[k][kk];
@@ -67,6 +77,8 @@
             if (!Array.isArray(c.study.sessions)) c.study.sessions = [];
             if (!Array.isArray(c.quotes.custom)) c.quotes.custom = [];
             if (!Array.isArray(c.lock.images)) c.lock.images = [];
+            if (!Array.isArray(c.sleep.records)) c.sleep.records = [];
+            if (!Array.isArray(c.play.plays)) c.play.plays = [];
             return c;
         } catch (e) { return null; }
     }
@@ -151,8 +163,11 @@
         var st = document.createElement('style');
         st.id = 'cx-companion-style';
         st.textContent = [
-            '.cx-cm-mask{position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px)}',
-            '.cx-cm-panel{width:100%;max-width:460px;max-height:88vh;overflow-y:auto;background:linear-gradient(160deg,#1b2340,#0e1430);border:1px solid rgba(255,255,255,.12);border-radius:22px;color:#fff;box-shadow:0 24px 80px rgba(0,0,0,.6);padding:18px}',
+            '.cx-cm-mask{position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.55);display:none;align-items:stretch;justify-content:center;padding:0;backdrop-filter:blur(4px)}',
+            '.cx-cm-panel{position:absolute;top:0;bottom:0;left:0;right:0;width:auto;max-width:none;height:auto;max-height:none;box-sizing:border-box;overflow-y:auto;background:linear-gradient(160deg,#1b2340,#0e1430);border:none;border-radius:0;color:#fff;box-shadow:none;padding:18px 18px 48px}',
+            '.cx-cm-panel.cx-cm-bgfollow{background-size:cover;background-position:center;background-attachment:fixed}',
+            '.cx-cm-panel.cx-cm-bgfollow:before{content:"";position:absolute;inset:0;background:rgba(8,12,30,.8);z-index:0;pointer-events:none;border-radius:0}',
+            '.cx-cm-panel>*{position:relative;z-index:1}',
             '.cx-cm-panel::-webkit-scrollbar{width:5px}.cx-cm-panel::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:4px}',
             '.cx-cm-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}',
             '.cx-cm-hd h3{margin:0;font-size:18px;font-weight:800;letter-spacing:.5px}',
@@ -249,6 +264,21 @@
             '#cx-cm-lock .lk-buddy .bd-say.show{display:block;animation:cxcmPop .25s ease}',
             '#cx-cm-lock .lk-exit{position:absolute;top:18px;right:18px;z-index:4;padding:9px 16px;border-radius:20px;border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.3);color:#fff;font-size:13px;cursor:pointer;backdrop-filter:blur(6px)}',
             '#cx-cm-lock .lk-tip{position:absolute;left:0;right:0;bottom:18px;z-index:3;font-size:11px;opacity:.55}',
+            /* 竖屏时的旋转提示 */
+            '#cx-cm-lock .lk-rotate{position:absolute;inset:0;z-index:8;background:linear-gradient(160deg,#121a35,#0a0f24);display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px;gap:14px}',
+            '#cx-cm-lock .lk-rotate .rot-ico{font-size:56px;animation:cxcmRot 2s ease-in-out infinite}',
+            '@keyframes cxcmRot{0%,100%{transform:rotate(0)}50%{transform:rotate(90deg)}}',
+            '#cx-cm-lock .lk-rotate h3{margin:0;font-size:19px}',
+            '#cx-cm-lock .lk-rotate p{margin:0;font-size:13px;opacity:.7;line-height:1.7;max-width:260px}',
+            '#cx-cm-lock .lk-rotate button{padding:10px 22px;border-radius:22px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#fff;font-size:13px;cursor:pointer;margin-top:6px}',
+            /* 横屏时更舒展 */
+            '@media(orientation:landscape) and (max-height:520px){' +
+            '  #cx-cm-lock .lk-clock{font-size:min(22vh,96px)}' +
+            '  #cx-cm-lock .lk-quote{font-size:15px;margin-top:12px;max-width:520px}' +
+            '  #cx-cm-lock .lk-buddy{width:88px;height:106px;bottom:26px}' +
+            '  #cx-cm-lock .lk-task{margin-top:10px}' +
+            '  #cx-cm-lock .lk-tip{bottom:8px}' +
+            '}',
             /* 消息改写按钮 */
             '.cx-cm-editbtn{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.42);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:.5;transition:.15s;z-index:5}',
             '.message-wrapper.received:hover .cx-cm-editbtn,.cx-cm-editbtn.show{opacity:1}',
@@ -264,6 +294,32 @@
             '.cx-cm-soon .em{font-size:52px;margin-bottom:10px}',
             '.cx-cm-soon h4{color:#fff;margin:0 0 6px;font-size:16px}',
             '.cx-cm-soon p{font-size:12px;line-height:1.7;margin:0}',
+            /* 小游戏 */
+            '.cx-cm-game{position:fixed;inset:0;z-index:100008;background:linear-gradient(160deg,#0f1830,#080d1e);display:none;flex-direction:column;align-items:center;padding:20px 14px;color:#fff;overflow-y:auto}',
+            '.cx-cm-game.on{display:flex}',
+            '.cx-cm-game-hd{width:100%;max-width:440px;display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}',
+            '.cx-cm-game-hd h3{margin:0;font-size:17px}',
+            '.cx-cm-game-hd .gx{width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font-size:18px;cursor:pointer}',
+            '.cx-cm-mines{display:grid;gap:2px;margin:6px auto;background:rgba(255,255,255,.08);padding:4px;border-radius:10px;touch-action:manipulation}',
+            '.cx-cm-cell{width:30px;height:30px;border-radius:5px;background:linear-gradient(160deg,#3a4a7a,#263159);border:1px solid rgba(255,255,255,.12);color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none}',
+            '.cx-cm-cell.open{background:rgba(255,255,255,.1);cursor:default}',
+            '.cx-cm-cell.flag{background:linear-gradient(160deg,#ffb347,#ff7e5f)}',
+            '.cx-cm-cell.boom{background:#ff4d6d;animation:cxcmShake .3s}',
+            '@keyframes cxcmShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}',
+            '.cx-cm-gametip{margin-top:12px;font-size:12px;opacity:.7;text-align:center;max-width:400px;line-height:1.7}',
+            '.cx-cm-boat-wrap{position:relative;width:100%;max-width:440px;height:300px;border-radius:16px;overflow:hidden;background:linear-gradient(180deg,#0a2340 0%,#123a63 55%,#0d5a8a 55%,#0a4a72 100%);margin:6px auto;border:1px solid rgba(255,255,255,.15)}',
+            '.cx-cm-boat{position:absolute;bottom:70px;left:50%;transform:translateX(-50%);font-size:34px;transition:left .1s}',
+            '.cx-cm-obstacle{position:absolute;font-size:24px}',
+            '.cx-cm-boat-ctrl{display:flex;gap:10px;margin-top:12px}',
+            '.cx-cm-boat-ctrl button{width:60px;height:60px;border-radius:16px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;font-size:22px;cursor:pointer;touch-action:manipulation}',
+            '.cx-cm-boat-ctrl button:active{background:rgba(255,255,255,.22)}',
+            /* 游戏图形（不依赖 emoji 字体） */
+            '.cx-cm-boat-shape{position:relative;width:34px;height:38px}',
+            '.cx-cm-boat-shape .hull{position:absolute;bottom:0;left:0;width:34px;height:14px;background:linear-gradient(180deg,#ff9a5a,#e2681f);border-radius:0 0 16px 16px}',
+            '.cx-cm-boat-shape .sail{position:absolute;bottom:14px;left:16px;width:0;height:0;border-left:14px solid #fff;border-bottom:22px solid transparent}',
+            '.cx-cm-boat-shape .mast{position:absolute;bottom:14px;left:15px;width:2px;height:24px;background:#fff}',
+            '.cx-cm-rock-shape{width:26px;height:20px;background:linear-gradient(160deg,#9aa5b5,#5d6878);border-radius:46% 54% 40% 60%;box-shadow:inset -3px -3px 5px rgba(0,0,0,.3)}',
+            '.cx-cm-flag-shape{width:0;height:0;border-top:9px solid transparent;border-bottom:9px solid transparent;border-left:14px solid #fff;margin:auto}',
             '@media(max-width:380px){.cx-cm-timer .num{font-size:44px}#cx-cm-lock .lk-clock{font-size:60px}}'
         ].join('');
         document.head.appendChild(st);
@@ -380,16 +436,48 @@
             '    </div>' +
             '  </div>' +
 
-            /* 睡觉 Tab（占位） */
+            /* 睡觉 Tab */
             '  <div class="cx-cm-sec" data-sec="sleep">' +
-            '    <div class="cx-cm-soon"><div class="em">😴</div><h4>睡觉记录 · 即将上线</h4>' +
-            '      <p>下一批会加入：睡眠时长与质量、入眠小曲（可选）、睡眠周/月/年报告。<br>先体验学习模式和动态小人吧～</p></div>' +
+            '    <div class="cx-cm-card">' +
+            '      <h4>记录一次睡眠</h4>' +
+            '      <div class="cx-cm-row"><label>睡觉</label><input class="cx-cm-inp" id="cxcm-bed" type="time" value="23:00" style="max-width:120px">' +
+            '        <label style="min-width:auto">起床</label><input class="cx-cm-inp" id="cxcm-wake" type="time" value="07:00" style="max-width:120px"></div>' +
+            '      <div class="cx-cm-row"><label>睡得好</label>' +
+            '        <select class="cx-cm-sel" id="cxcm-quality"><option value="5">😴 非常香</option><option value="4" selected>😌 还不错</option><option value="3">😐 一般</option><option value="2">😕 不太好</option><option value="1">😵 很差</option></select></div>' +
+            '      <textarea class="cx-cm-ta" id="cxcm-dream" placeholder="梦到什么 / 睡眠心得…（可不填）" style="min-height:52px"></textarea>' +
+            '      <div class="cx-cm-row" style="margin-top:8px"><button class="cx-cm-btn block" id="cxcm-sleep-save">保存睡眠记录</button></div>' +
+            '    </div>' +
+            '    <div class="cx-cm-card">' +
+            '      <h4>入眠小曲（可选）</h4>' +
+            '      <div class="cx-cm-row"><div class="cx-cm-sw" id="cxcm-lullaby-sw"></div><span style="font-size:12px;opacity:.7">睡觉时播放轻音乐</span></div>' +
+            '      <div class="cx-cm-row"><label>曲子</label>' +
+            '        <select class="cx-cm-sel" id="cxcm-lullaby"><option value="rain">🌧 雨声</option><option value="waves">🌊 海浪</option><option value="night">🌙 夜曲</option><option value="piano">🎹 钢琴</option></select>' +
+            '        <button class="cx-cm-btn ghost sm" id="cxcm-lullaby-try">试听</button>' +
+            '        <button class="cx-cm-btn ghost sm" id="cxcm-lullaby-stop">停</button></div>' +
+            '      <div class="cx-cm-hint">由网页实时合成的轻柔声音，不耗流量；关闭开关即不使用。</div>' +
+            '    </div>' +
+            '    <div class="cx-cm-card">' +
+            '      <h4>📊 睡眠报告</h4>' +
+            '      <div class="cx-cm-row">' +
+            '        <button class="cx-cm-btn sm" data-sreport="week">周</button>' +
+            '        <button class="cx-cm-btn ghost sm" data-sreport="month">月</button>' +
+            '        <button class="cx-cm-btn ghost sm" data-sreport="year">年</button></div>' +
+            '      <div id="cxcm-sleep-report"></div>' +
+            '    </div>' +
+            '    <div class="cx-cm-card"><h4>📋 睡眠记录 <span id="cxcm-sleep-count" style="font-weight:400;opacity:.6"></span></h4>' +
+            '      <div id="cxcm-sleep-list"></div></div>' +
             '  </div>' +
 
-            /* 玩耍 Tab（占位） */
+            /* 玩耍 Tab */
             '  <div class="cx-cm-sec" data-sec="play">' +
-            '    <div class="cx-cm-soon"><div class="em">🎮</div><h4>小游戏 · 即将上线</h4>' +
-            '      <p>下一批会加入：扫雷、划船等小游戏，卡住时动态小人会提示玩法。</p></div>' +
+            '    <div class="cx-cm-card">' +
+            '      <h4>🎮 选个小游戏</h4>' +
+            '      <div class="cx-cm-row"><button class="cx-cm-btn" id="cxcm-game-mines" style="flex:1">扫雷</button>' +
+            '        <button class="cx-cm-btn" id="cxcm-game-boat" style="flex:1">划船</button></div>' +
+            '      <div class="cx-cm-hint">卡住了？点右下角动态小人（或游戏里的「提示」），它会告诉你怎么玩。</div>' +
+            '    </div>' +
+            '    <div class="cx-cm-card"><h4>🏆 游玩记录 <span id="cxcm-play-count" style="font-weight:400;opacity:.6"></span></h4>' +
+            '      <div id="cxcm-play-list"></div></div>' +
             '  </div>' +
 
             /* 动态小人 + 励志句（公用在各 tab 下方都能配，放底部公共区） */ +
@@ -420,10 +508,40 @@
         return modal;
     }
 
+    // 读取主页背景（chatBackground），让陪伴面板跟随
+    function applyHomeBackground() {
+        var panel = modal && modal.querySelector('.cx-cm-panel');
+        if (!panel) return;
+        function apply(val) {
+            if (!val || typeof val !== 'string') return;
+            try {
+                var css;
+                if (val.indexOf('linear-gradient') === 0 || val.charAt(0) === '#' || val.indexOf('rgb') === 0) css = val;
+                else css = val.indexOf('url(') === 0 ? val : 'url("' + val + '")';
+                panel.style.backgroundImage = css;
+                panel.classList.add('cx-cm-bgfollow');
+            } catch (e) {}
+        }
+        try {
+            if (typeof localforage !== 'undefined' && typeof getStorageKey === 'function') {
+                var r = localforage.getItem(getStorageKey('chatBackground'));
+                if (r && typeof r.then === 'function') r.then(apply).catch(function () {});
+            }
+        } catch (e) {}
+        // 同步再试一次 localStorage（兼容）
+        try {
+            if (typeof safeGetItem === 'function') {
+                var ls = safeGetItem(getStorageKey('chatBackground'));
+                if (ls) apply(ls);
+            }
+        } catch (e) {}
+    }
+
     function open() {
         C.injectStyle();
         buildModal();
         fillUI();
+        applyHomeBackground();
         try { if (typeof showModal === 'function') showModal(modal); else modal.style.display = 'flex'; } catch (e) { modal.style.display = 'flex'; }
     }
     function close() {
@@ -474,6 +592,13 @@
         renderSessions();
         renderReport('week');
         showQuoteNow();
+        // 睡觉
+        set('cxcm-lullaby', c.sleep.lullaby);
+        sw('cxcm-lullaby-sw', c.sleep.lullabyOn);
+        Sleep.renderList();
+        Sleep.renderReport('week');
+        // 玩耍
+        renderPlayList();
     }
 
     var BG_PRESETS = {
@@ -607,6 +732,35 @@
                 renderReport(b.dataset.report);
             });
         });
+
+        // ---- 睡觉 ----
+        var sleepSave = document.getElementById('cxcm-sleep-save');
+        if (sleepSave) sleepSave.addEventListener('click', Sleep.save);
+        var lsw = document.getElementById('cxcm-lullaby-sw');
+        if (lsw) lsw.addEventListener('click', function () {
+            var c = cfg(); c.sleep.lullabyOn = !c.sleep.lullabyOn; save();
+            lsw.classList.toggle('on', c.sleep.lullabyOn);
+            if (c.sleep.lullabyOn) Sleep.playLullaby(c.sleep.lullaby); else Sleep.stopLullaby();
+        });
+        var lsel = document.getElementById('cxcm-lullaby');
+        if (lsel) lsel.addEventListener('change', function () { var c = cfg(); c.sleep.lullaby = lsel.value; save(); });
+        var ltry = document.getElementById('cxcm-lullaby-try');
+        if (ltry) ltry.addEventListener('click', function () { Sleep.playLullaby(document.getElementById('cxcm-lullaby').value); });
+        var lstop = document.getElementById('cxcm-lullaby-stop');
+        if (lstop) lstop.addEventListener('click', function () { Sleep.stopLullaby(); });
+        modal.querySelectorAll('[data-sreport]').forEach(function (b) {
+            b.addEventListener('click', function () {
+                modal.querySelectorAll('[data-sreport]').forEach(function (x) { x.classList.add('ghost'); });
+                b.classList.remove('ghost');
+                Sleep.renderReport(b.dataset.sreport);
+            });
+        });
+
+        // ---- 玩耍 ----
+        var gm = document.getElementById('cxcm-game-mines');
+        if (gm) gm.addEventListener('click', function () { Games.open('mines'); });
+        var gb = document.getElementById('cxcm-game-boat');
+        if (gb) gb.addEventListener('click', function () { Games.open('boat'); });
     }
 
     function pickFile(cb) {
@@ -894,12 +1048,29 @@
                 '  <div class="lk-task" style="font-size:12px;opacity:.7;margin-top:16px"></div>' +
                 '</div>' +
                 '<div class="lk-buddy"><div class="bd-say"></div></div>' +
-                '<div class="lk-tip">点击右下角小人，听一句鼓励 · 点右上角结束专注</div>';
+                '<div class="lk-tip">点击右下角小人，听一句鼓励 · 点右上角结束专注</div>' +
+                '<div class="lk-rotate"><div class="rot-ico">📱</div><h3>请横屏使用专注锁屏</h3>' +
+                '  <p>把手机横过来，时钟和励志句会显示得更舒展美观</p>' +
+                '  <button class="rot-stay">仍然竖屏继续</button>' +
+                '</div>';
             document.body.appendChild(el);
             this.el = el;
             var self = this;
             el.querySelector('.lk-exit').addEventListener('click', function () { self.close(); });
+            el.querySelector('.rot-stay').addEventListener('click', function () {
+                el.querySelector('.lk-rotate').style.display = 'none';
+                self._forcePortrait = true;
+            });
             return el;
+        },
+        // 根据方向显示/隐藏旋转提示
+        checkOrientation: function () {
+            var el = this.el; if (!el || !this.opened) return;
+            var rot = el.querySelector('.lk-rotate');
+            if (!rot) return;
+            var landscape = (global.innerWidth > global.innerHeight);
+            if (landscape || this._forcePortrait) rot.style.display = 'none';
+            else rot.style.display = 'flex';
         },
         open: function () {
             C.injectStyle();
@@ -911,6 +1082,14 @@
             el.classList.add('show');
             el.style.display = 'block';
             this.opened = true;
+            this._forcePortrait = false;
+            this.checkOrientation();
+            var selfO = this;
+            if (!this._oriBound) {
+                global.addEventListener('resize', function () { selfO.checkOrientation(); });
+                global.addEventListener('orientationchange', function () { setTimeout(function () { selfO.checkOrientation(); }, 200); });
+                this._oriBound = true;
+            }
             // 时钟样式
             var st = c.lock.clockStyle || 'digital';
             var clock = el.querySelector('.lk-clock');
@@ -1073,6 +1252,287 @@
         }
     };
 
+    /* ==================== 睡觉模块 ==================== */
+    var Sleep = {
+        audio: null, audioTimer: null,
+        // 用 Web Audio 合成轻柔入眠音
+        playLullaby: function (type) {
+            this.stopLullaby();
+            try {
+                var AC = global.AudioContext || global.webkitAudioContext;
+                if (!AC) { notify('当前浏览器不支持音频', 'error'); return; }
+                var ctx = new AC();
+                var master = ctx.createGain();
+                master.gain.value = 0.0; master.connect(ctx.destination);
+                master.gain.linearRampToValueAtTime(0.12, ctx.currentTime + 2);
+                var self = this;
+                var nodes = [];
+
+                if (type === 'rain' || type === 'waves') {
+                    // 柔和噪声 + 缓慢起伏
+                    var buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+                    var data = buf.getChannelData(0);
+                    for (var i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (type === 'waves' ? 0.4 : 0.25);
+                    var src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+                    var filt = ctx.createBiquadFilter();
+                    filt.type = type === 'waves' ? 'lowpass' : 'bandpass';
+                    filt.frequency.value = type === 'waves' ? 500 : 1400;
+                    var g = ctx.createGain(); g.gain.value = 0.5;
+                    src.connect(filt); filt.connect(g); g.connect(master); src.start();
+                    nodes.push(src);
+                    // 起伏 LFO
+                    var lfo = ctx.createOscillator(); lfo.frequency.value = type === 'waves' ? 0.15 : 0.08;
+                    var lfoG = ctx.createGain(); lfoG.gain.value = 0.3;
+                    lfo.connect(lfoG); lfoG.connect(g.gain); lfo.start(); nodes.push(lfo);
+                } else {
+                    // 夜曲 / 钢琴：缓慢琶音
+                    var notes = type === 'piano' ? [261.6, 329.6, 392, 523.3, 392, 329.6] : [220, 277.2, 329.6, 440, 329.6, 277.2];
+                    var idx = 0;
+                    var timer = setInterval(function () {
+                        try {
+                            var f = notes[idx % notes.length]; idx++;
+                            var o = ctx.createOscillator(); var gn = ctx.createGain();
+                            o.type = type === 'piano' ? 'triangle' : 'sine';
+                            o.frequency.value = f;
+                            gn.gain.setValueAtTime(0.0001, ctx.currentTime);
+                            gn.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.1);
+                            gn.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 2.2);
+                            o.connect(gn); gn.connect(master); o.start(); o.stop(ctx.currentTime + 2.3);
+                        } catch (e) {}
+                    }, 1800);
+                    self.audioTimer = timer;
+                }
+                this.audio = { ctx: ctx, master: master, nodes: nodes };
+                notify('入眠小曲已播放 🎵');
+            } catch (e) { notify('播放失败', 'error'); }
+        },
+        stopLullaby: function () {
+            if (this.audioTimer) { clearInterval(this.audioTimer); this.audioTimer = null; }
+            if (this.audio) {
+                try {
+                    var a = this.audio;
+                    a.nodes.forEach(function (n) { try { n.stop(); } catch (e) {} });
+                    a.master.gain.value = 0;
+                    setTimeout(function () { try { a.ctx.close(); } catch (e) {} }, 300);
+                } catch (e) {}
+                this.audio = null;
+            }
+        },
+        save: function () {
+            var bed = document.getElementById('cxcm-bed').value;
+            var wake = document.getElementById('cxcm-wake').value;
+            var quality = parseInt(document.getElementById('cxcm-quality').value, 10);
+            var dream = document.getElementById('cxcm-dream').value.trim();
+            function toMin(t) { var p = t.split(':'); return parseInt(p[0],10)*60 + parseInt(p[1],10); }
+            var mins = toMin(wake) - toMin(bed);
+            if (mins <= 0) mins += 1440; // 跨午夜
+            if (mins > 1080) mins = 480; // 异常值兜底
+            var c = cfg();
+            c.sleep.records.unshift({ id: Date.now(), date: Date.now(), bed: bed, wake: wake, minutes: mins, quality: quality, dream: dream });
+            if (c.sleep.records.length > 400) c.sleep.records.length = 400;
+            save();
+            document.getElementById('cxcm-dream').value = '';
+            Sleep.renderList(); Sleep.renderReport('week');
+            notify('睡眠记录已保存 🌙');
+        },
+        renderList: function () {
+            var box = document.getElementById('cxcm-sleep-list'); if (!box) return;
+            var c = cfg(); var list = c.sleep.records || [];
+            var cnt = document.getElementById('cxcm-sleep-count');
+            if (cnt) cnt.textContent = list.length ? ('· ' + list.length + ' 次') : '';
+            if (!list.length) { box.innerHTML = '<div class="cx-cm-empty">还没有睡眠记录 🌙</div>'; return; }
+            var faces = { 5:'😴',4:'😌',3:'😐',2:'😕',1:'😵' };
+            box.innerHTML = '';
+            list.slice(0, 12).forEach(function (s) {
+                var d = new Date(s.date);
+                var hrs = Math.floor(s.minutes/60), mnt = s.minutes%60;
+                var row = document.createElement('div'); row.className = 'cx-cm-sess';
+                row.innerHTML =
+                    '<div class="ic">' + (faces[s.quality]||'😌') + '</div>' +
+                    '<div class="info"><b>' + (d.getMonth()+1) + '/' + d.getDate() + ' · ' + s.bed + ' → ' + s.wake + '</b>' +
+                    '<span>' + (s.dream ? esc(s.dream.slice(0,18)) : '睡得' + s.quality + '分') + '</span></div>' +
+                    '<div class="mins">' + hrs + 'h' + (mnt<10?'0':'') + mnt + '</div>';
+                box.appendChild(row);
+            });
+        },
+        renderReport: function (period) {
+            var box = document.getElementById('cxcm-sleep-report'); if (!box) return;
+            var c = cfg(); var recs = c.sleep.records || [];
+            var now = new Date(); var labels = [], filters = [];
+            if (period === 'week') {
+                var names = ['日','一','二','三','四','五','六'];
+                for (var i=6;i>=0;i--){ var d=new Date(now); d.setDate(now.getDate()-i); labels.push(names[d.getDay()]);
+                    (function(dd){filters.push(function(s){return new Date(s.date).toDateString()===dd.toDateString();});})(d); }
+            } else if (period === 'month') {
+                for (var w=3;w>=0;w--){ labels.push(w===0?'本周':(w+'周前'));
+                    (function(wk){filters.push(function(s){var df=(now-new Date(s.date))/86400000;return df>=wk*7&&df<(wk+1)*7;});})(w); }
+            } else {
+                for (var mo=0;mo<12;mo++){ labels.push((mo+1)+'月');
+                    (function(m){filters.push(function(s){var x=new Date(s.date);return x.getMonth()===m&&x.getFullYear()===now.getFullYear();});})(mo); }
+            }
+            var vals = filters.map(function(fn){ return recs.filter(fn).reduce(function(a,s){return a+s.minutes;},0)/60; });
+            var avgQ = recs.length ? (recs.reduce(function(a,s){return a+s.quality;},0)/recs.length) : 0;
+            var totalH = Math.round(recs.filter(function(s){return (now-new Date(s.date))/86400000 <= (period==='week'?7:period==='month'?30:365);}).reduce(function(a,s){return a+s.minutes;},0)/60);
+            var avgH = vals.length ? (vals.reduce(function(a,b){return a+b;},0)/vals.length) : 0;
+            var max = Math.max.apply(null, vals.concat([1]));
+            var html = '<div class="cx-cm-stat">' +
+                '<div><b>' + totalH + 'h</b><span>总时长</span></div>' +
+                '<div><b>' + avgH.toFixed(1) + 'h</b><span>平均/' + (period==='year'?'月':'次') + '</span></div>' +
+                '<div><b>' + (avgQ?avgQ.toFixed(1):'—') + '</b><span>平均质量</span></div></div><div class="cx-cm-chart">';
+            vals.forEach(function(v,i){ var h=Math.max(2,Math.round(v/max*100));
+                html += '<div class="cx-cm-col"><div class="b" style="height:'+h+'%" title="'+v.toFixed(1)+'h"></div><div class="lb">'+labels[i]+'</div></div>'; });
+            html += '</div>';
+            box.innerHTML = html;
+        }
+    };
+
+    /* ==================== 玩耍：小游戏 ==================== */
+    var Games = {
+        gameEl: null,
+        open: function (name) { if (name === 'mines') this.mines(); else this.boat(); },
+        hint: function (text) { Buddy.say(null, text); notify(text); },
+        close: function () { if (this.gameEl) this.gameEl.classList.remove('on'); if (this._boatTimer) clearInterval(this._boatTimer); },
+        buildGame: function (title) {
+            if (!this.gameEl) {
+                this.gameEl = document.createElement('div');
+                this.gameEl.className = 'cx-cm-game';
+                document.body.appendChild(this.gameEl);
+            }
+            var el = this.gameEl;
+            el.innerHTML = '<div class="cx-cm-game-hd"><h3>' + title + '</h3><button class="gx">×</button></div><div class="cx-cm-game-body"></div>' +
+                '<div class="cx-cm-gametip"></div>' +
+                '<button class="cx-cm-btn ghost sm cx-cm-game-hintbtn" style="margin-top:10px">小人提示玩法</button>';
+            var self = this;
+            el.querySelector('.gx').addEventListener('click', function () { self.close(); });
+            el.querySelector('.cx-cm-game-hintbtn').addEventListener('click', function () {
+                var tip = el.querySelector('.cx-cm-gametip').getAttribute('data-hint');
+                self.hint(tip || '点开格子，避开地雷就行啦～');
+            });
+            el.classList.add('on');
+            return el;
+        },
+        // ---- 扫雷 ----
+        mines: function () {
+            var self = this;
+            var el = this.buildGame('扫雷');
+            var body = el.querySelector('.cx-cm-game-body');
+            var tip = el.querySelector('.cx-cm-gametip');
+            tip.setAttribute('data-hint', '规则：点格子翻开，数字代表周围 8 格有几颗雷。翻开所有安全格就赢！长按格子可以插旗标记。先点角落更容易开局。');
+            tip.textContent = '翻开了所有安全格就获胜 · 小心别点到雷';
+            var cols = 9, rows = 9, mineCount = 10;
+            var board = [], opened = 0, flagged = false, dead = false;
+            for (var r=0;r<rows;r++){ board[r]=[]; for(var c2=0;c2<cols;c2++) board[r][c2]={mine:false,open:false,flag:false,n:0}; }
+            // 放雷
+            var placed=0;
+            while(placed<mineCount){ var rr=Math.floor(Math.random()*rows), cc=Math.floor(Math.random()*cols);
+                if(!board[rr][cc].mine){board[rr][cc].mine=true;placed++;} }
+            for(var r2=0;r2<rows;r2++)for(var c3=0;c3<cols;c3++){
+                if(board[r2][c3].mine)continue; var n=0;
+                for(var dr=-1;dr<=1;dr++)for(var dc=-1;dc<=1;dc++){
+                    var nr=r2+dr,nc=c3+dc; if(nr>=0&&nr<rows&&nc>=0&&nc<cols&&board[nr][nc].mine)n++; }
+                board[r2][c3].n=n; }
+            var grid = document.createElement('div'); grid.className='cx-cm-mines';
+            grid.style.gridTemplateColumns='repeat('+cols+', 30px)';
+            var status = document.createElement('div'); status.style.cssText='font-size:13px;margin-bottom:6px;opacity:.85';
+            body.appendChild(status); body.appendChild(grid);
+            var cells=[];
+            function draw(){
+                grid.innerHTML=''; cells=[];
+                for(var r=0;r<rows;r++){ cells[r]=[]; for(var c=0;c<cols;c++){
+                    (function(rr,cc){
+                        var b=document.createElement('div'); b.className='cx-cm-cell'+(board[rr][cc].open?' open':'')+(board[rr][cc].flag?' flag':'')+(board[rr][cc].open&&board[rr][cc].mine&&dead?' boom':'');
+                        if(board[rr][cc].open){ b.innerHTML = board[rr][cc].mine?'雷':(board[rr][cc].n||''); }
+                        else if(board[rr][cc].flag){ b.innerHTML='<span class="cx-cm-flag-shape"></span>'; }
+                        b.addEventListener('click',function(){ reveal(rr,cc); });
+                        var longT=null;
+                        b.addEventListener('touchstart',function(){ longT=setTimeout(function(){ toggleFlag(rr,cc); },450); });
+                        b.addEventListener('touchend',function(){ clearTimeout(longT); });
+                        b.addEventListener('contextmenu',function(e){e.preventDefault();toggleFlag(rr,cc);});
+                        grid.appendChild(b); cells[rr][cc]=b;
+                    })(r,c); } }
+                status.textContent = dead ? '踩到雷了！点右上角×再来一局' : (opened===rows*cols-mineCount ? '全部排除，你赢了！' : '已翻开 '+opened+' / '+(rows*cols-mineCount));
+            }
+            function reveal(r,c){
+                if(dead)return; var cell=board[r][c]; if(cell.open||cell.flag)return;
+                if(cell.mine){ dead=true; draw(); self.hint('哎呀踩到雷啦～下次先点没把握的角落，慢慢排除。'); recordPlay('mines',0); return; }
+                var stack=[[r,c]];
+                while(stack.length){ var p=stack.pop(), pr=p[0],pc=p[1],cc=board[pr][pc];
+                    if(cc.open||cc.flag||cc.mine)continue; cc.open=true; opened++;
+                    if(cc.n===0){ for(var dr=-1;dr<=1;dr++)for(var dc=-1;dc<=1;dc++){
+                        var nr=pr+dr,nc=pc+dc; if(nr>=0&&nr<rows&&nc>=0&&nc<cols&&!board[nr][nc].open&&!board[nr][nc].mine)stack.push([nr,nc]); } } }
+                draw();
+                if(opened===rows*cols-mineCount){ self.hint('太棒了，全排除了！🎉'); recordPlay('mines',1); }
+            }
+            function toggleFlag(r,c){ var cell=board[r][c]; if(cell.open)return; cell.flag=!cell.flag; draw(); }
+            draw();
+        },
+        // ---- 划船 ----
+        boat: function () {
+            var self=this;
+            var el=this.buildGame('划船');
+            var body=el.querySelector('.cx-cm-game-body');
+            var tip=el.querySelector('.cx-cm-gametip');
+            tip.setAttribute('data-hint','玩法：点左边 ← 和右边 → 控制小船左右移动，躲开从上往下漂来的石头，撑得越久分数越高！');
+            tip.textContent='左右移动躲开障碍，撑得越久越高分';
+            var wrap=document.createElement('div'); wrap.className='cx-cm-boat-wrap';
+            var boat=document.createElement('div'); boat.className='cx-cm-boat';
+            boat.innerHTML='<div class="cx-cm-boat-shape"><div class="mast"></div><div class="sail"></div><div class="hull"></div></div>';
+            wrap.appendChild(boat); body.appendChild(wrap);
+            var ctrl=document.createElement('div'); ctrl.className='cx-cm-boat-ctrl';
+            var left=document.createElement('button'); left.textContent='←';
+            var right=document.createElement('button'); right.textContent='→';
+            ctrl.appendChild(left); ctrl.appendChild(right); body.appendChild(ctrl);
+            var scoreEl=document.createElement('div'); scoreEl.style.cssText='font-size:15px;font-weight:800;margin-top:10px;color:#ffd76a';
+            body.insertBefore(scoreEl, wrap);
+            var pos=50, score=0, obs=[], alive=true, tickN=0;
+            function move(dir){ pos+=dir; pos=Math.max(4,Math.min(92,pos)); boat.style.left=pos+'%'; }
+            left.addEventListener('click',function(){move(-8);});
+            right.addEventListener('click',function(){move(8);});
+            global.addEventListener('keydown',function k(e){ if(!el.classList.contains('on'))return; if(e.key==='ArrowLeft')move(-8); if(e.key==='ArrowRight')move(8); });
+            function spawn(){ var o=document.createElement('div'); o.className='cx-cm-obstacle';
+                o.innerHTML='<div class="cx-cm-rock-shape"></div>';
+                o.style.left=(6+Math.random()*84)+'%'; o.style.top='-30px'; wrap.appendChild(o); obs.push({el:o,x:parseFloat(o.style.left),y:-30}); }
+            this._boatTimer=setInterval(function(){
+                if(!el.classList.contains('on')){clearInterval(self._boatTimer);return;}
+                if(!alive)return; tickN++;
+                if(tickN%18===0)spawn();
+                score+=1; scoreEl.textContent='得分 '+score;
+                for(var i=obs.length-1;i>=0;i--){ var ob=obs[i]; ob.y+=2.6; ob.el.style.top=ob.y+'px';
+                    if(ob.y>250){ ob.el.remove(); obs.splice(i,1); continue; }
+                    if(ob.y>210&&ob.y<250&&Math.abs(ob.x-pos)<9){ alive=false; ob.el.innerHTML='<div style="font-size:15px;font-weight:800;color:#ff6a88">撞</div>';
+                        self.hint('撞到石头啦！盯着石头落下的方向提前躲开～'); recordPlay('boat',score);
+                        setTimeout(function(){ scoreEl.textContent+=' · 游戏结束'; },100); return; } }
+            },50);
+        }
+    };
+    function recordPlay(game, score) {
+        try {
+            var c = cfg();
+            c.play.plays.unshift({ id: Date.now(), game: game, ts: Date.now(), score: score });
+            if (c.play.plays.length > 200) c.play.plays.length = 200;
+            if (game === 'boat' && score > (c.play.boatBest||0)) c.play.boatBest = score;
+            save();
+            renderPlayList();
+        } catch (e) {}
+    }
+    function renderPlayList() {
+        var box = document.getElementById('cxcm-play-list'); if (!box) return;
+        var c = cfg(); var list = c.play.plays || [];
+        var cnt = document.getElementById('cxcm-play-count');
+        if (cnt) cnt.textContent = list.length ? ('· ' + list.length + ' 次') : '';
+        if (!list.length) { box.innerHTML = '<div class="cx-cm-empty">还没玩过，来一局吧 🎮</div>'; return; }
+        box.innerHTML='';
+        list.slice(0,10).forEach(function(p){
+            var d=new Date(p.ts);
+            var name=p.game==='mines'?'扫雷':'划船';
+            var row=document.createElement('div'); row.className='cx-cm-sess';
+            row.innerHTML='<div class="ic">'+(p.game==='mines'?'💣':'🚣')+'</div>'+
+                '<div class="info"><b>'+name+'</b><span>'+(d.getMonth()+1)+'/'+d.getDate()+' '+('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+'</span></div>'+
+                '<div class="mins">'+(p.game==='boat'?p.score:(p.score?'胜':'—'))+'</div>';
+            box.appendChild(row);
+        });
+    }
+
     /* ==================== 启动 ==================== */
     function bootstrap() {
         C.injectStyle();
@@ -1108,6 +1568,8 @@
         buddy: Buddy,
         lock: Lock,
         study: Study,
+        sleep: Sleep,
+        games: Games,
         renderReport: renderReport
     };
     bootstrap();
