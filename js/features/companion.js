@@ -2021,3 +2021,167 @@
         _cfg: cfg
     };
 })(window);
+
+
+/* ================================================================
+ * 冰晶气泡（对话气泡皮肤）
+ * ---------------------------------------------------------------
+ * 在「设置 → 外观 → 气泡样式」追加一个「冰晶玻璃」选项。
+ * 气泡为半透明冰蓝玻璃质感：白色高光描边 + 外发光 + 左上冰晶 +
+ * 角落小圆球（对方在右下、自己在左下）。
+ * 选择状态保存在 settings.bubbleStyle = 'ice'，随设置/备份自动迁移。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    function ensureStyle() {
+        if (document.getElementById('cx-ice-bubble-style')) return;
+        var st = document.createElement('style');
+        st.id = 'cx-ice-bubble-style';
+        st.textContent = [
+            /* 气泡本体：清掉各主题的底色与圆角，换成冰蓝玻璃 */
+            '.chat-container .message.ice{',
+            '  position:relative !important;',
+            '  overflow:visible !important;',
+            '  padding:11px 18px 12px !important;',
+            '  border-radius:15px 15px 15px 5px !important;',
+            '  color:#123a55 !important;',
+            '  background:linear-gradient(155deg, rgba(236,249,255,.96) 0%, rgba(196,229,249,.94) 46%, rgba(157,204,237,.93) 100%) !important;',
+            '  border:1.5px solid rgba(255,255,255,.92) !important;',
+            '  box-shadow:inset 0 1px 0 rgba(255,255,255,.98), inset 0 -8px 14px rgba(84,146,200,.22), inset 0 0 0 1px rgba(175,219,247,.55), 0 5px 16px rgba(70,140,205,.35), 0 0 16px rgba(150,215,255,.5) !important;',
+            '  text-shadow:0 1px 0 rgba(255,255,255,.55);',
+            '}',
+            'html[data-theme="dark"] .chat-container .message.ice{',
+            '  color:#0e344f !important;',
+            '  background:linear-gradient(155deg, rgba(226,245,255,.96) 0%, rgba(182,221,247,.94) 46%, rgba(141,193,232,.93) 100%) !important;',
+            '}',
+            '.chat-container .message.ice.message-sent{',
+            '  border-radius:15px 15px 5px 15px !important;',
+            '  background:linear-gradient(155deg, rgba(228,247,255,.96) 0%, rgba(184,224,249,.94) 48%, rgba(142,195,234,.93) 100%) !important;',
+            '}',
+            /* 玻璃反光 */
+            '.chat-container .message.ice::before{',
+            '  content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; z-index:0;',
+            '  background:radial-gradient(120% 85% at 14% 0%, rgba(255,255,255,.95) 0%, rgba(255,255,255,.42) 24%, transparent 56%), linear-gradient(105deg, transparent 58%, rgba(255,255,255,.38) 72%, transparent 86%), linear-gradient(0deg, rgba(120,180,225,.22) 0 2px, transparent 2px);',
+            '}',
+            '.chat-container .message.ice > div{position:relative; z-index:1;}',
+            /* 冰晶（左上角） */
+            '.chat-container .message.ice .ice-shard{',
+            '  position:absolute; pointer-events:none; z-index:2;',
+            '}',
+            '.chat-container .message.ice .ice-shard.s1{',
+            '  left:10px; top:-8px; width:36px; height:14px;',
+            '  background:linear-gradient(105deg,#ffffff 0%,#e2f5ff 40%,#8ec9ee 100%);',
+            '  clip-path:polygon(0 74%, 22% 0, 44% 52%, 100% 6%, 72% 68%, 34% 100%);',
+            '  filter:drop-shadow(0 1px 2px rgba(70,140,200,.45));',
+            '  transform:rotate(-16deg);',
+            '}',
+            '.chat-container .message.ice .ice-shard.s2{',
+            '  left:32px; top:-6px; width:24px; height:11px; opacity:.92;',
+            '  background:linear-gradient(105deg,#f7fcff 0%,#c6e8fb 48%,#79b9e3 100%);',
+            '  clip-path:polygon(0 78%, 30% 0, 58% 48%, 100% 10%, 74% 80%, 36% 100%);',
+            '  filter:drop-shadow(0 1px 2px rgba(70,140,200,.35));',
+            '  transform:rotate(-4deg);',
+            '}',
+            /* 小圆球（带小眼睛） */
+            '.chat-container .message.ice .ice-ball{',
+            '  position:absolute; right:-7px; bottom:-5px; width:21px; height:21px; border-radius:50%; pointer-events:none; z-index:3;',
+            '  background:',
+            '    radial-gradient(circle at 64% 48%, rgba(27,66,96,.95) 0 1.4px, transparent 2.2px),',
+            '    radial-gradient(circle at 39% 48%, rgba(27,66,96,.95) 0 1.4px, transparent 2.2px),',
+            '    radial-gradient(circle at 32% 26%, #ffffff 0%, #e8f7ff 34%, #b6dcf5 68%, #7fb4d9 100%);',
+            '  box-shadow:0 0 0 1.5px rgba(255,255,255,.92), 0 3px 7px rgba(60,125,185,.4), inset 0 -2px 4px rgba(90,150,200,.35);',
+            '  animation:cxIceBob 3.6s ease-in-out infinite;',
+            '}',
+            '.message-wrapper.sent .message.ice .ice-ball{right:auto; left:-7px;}',
+            '@keyframes cxIceBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}',
+            '@media (prefers-reduced-motion: reduce){.chat-container .message.ice .ice-ball{animation:none}}',
+            /* 图片/表情纯图消息保持无气泡，不装饰 */
+            '.chat-container .message.ice.message-image-bubble-none::before{display:none !important;}',
+            /* 选择项小预览色块 */
+            '.cx-ice-swatch{width:22px; height:22px; flex:none; border-radius:7px; border:1.5px solid #fff; background:linear-gradient(155deg,#eaf8ff,#9fd1f2 55%,#7db6dd); box-shadow:inset 0 1px 0 #fff, 0 1px 4px rgba(70,140,205,.35);}'
+        ].join('\n');
+        document.head.appendChild(st);
+    }
+
+    /* 给气泡补上冰晶和小圆球（消息重绘后自动补） */
+    function decorate(root) {
+        var scope = root || document;
+        var nodes = scope.querySelectorAll('.chat-container .message.ice:not(.message-image-bubble-none)');
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            if (el.querySelector(':scope > .ice-ball')) continue;
+            var s1 = document.createElement('span'); s1.className = 'ice-shard s1';
+            var s2 = document.createElement('span'); s2.className = 'ice-shard s2';
+            var ball = document.createElement('span'); ball.className = 'ice-ball';
+            el.appendChild(s1); el.appendChild(s2); el.appendChild(ball);
+        }
+    }
+
+    var mo = null;
+    function watchChat() {
+        if (mo) return;
+        var chat = document.getElementById('chat-container') || document.body;
+        if (!chat || typeof MutationObserver === 'undefined') return;
+        mo = new MutationObserver(function () { decorate(); });
+        mo.observe(chat, { childList: true, subtree: true });
+    }
+
+    /* 在「设置 → 外观 → 气泡样式」里追加选项 */
+    function addOption() {
+        var list = document.querySelector('#appearance-panel-bubble .settings-item-list');
+        if (!list || list.querySelector('[data-bubble-style="ice"]')) return;
+        var item = document.createElement('div');
+        item.className = 'settings-item';
+        item.setAttribute('data-bubble-style', 'ice');
+        item.style.cssText = 'justify-content:center;grid-column:1 / -1;';
+        item.innerHTML = '<span class="cx-ice-swatch"></span><span>冰晶玻璃</span>';
+        item.addEventListener('click', function () {
+            try {
+                if (typeof settings !== 'undefined' && settings) {
+                    settings.bubbleStyle = 'ice';
+                    if (typeof saveData === 'function') { var p = saveData(); if (p && p.catch) p.catch(function () {}); }
+                }
+                document.querySelectorAll('[data-bubble-style]').forEach(function (x) {
+                    x.classList.toggle('active', x.getAttribute('data-bubble-style') === 'ice');
+                });
+                if (typeof renderMessages === 'function') renderMessages(true);
+                decorate();
+                if (typeof showNotification === 'function') showNotification('气泡样式已切换为冰晶玻璃', 'success');
+            } catch (e) {}
+        });
+        list.appendChild(item);
+        if (typeof settings !== 'undefined' && settings && settings.bubbleStyle === 'ice') item.classList.add('active');
+    }
+
+    /* 原有四个选项点击后也重绘一次，切换即时生效 */
+    function hookOriginal() {
+        var panel = document.getElementById('appearance-panel-bubble');
+        if (!panel || panel.__cxIceHooked) return;
+        panel.__cxIceHooked = true;
+        panel.addEventListener('click', function (e) {
+            var t = e.target && e.target.closest ? e.target.closest('[data-bubble-style]') : null;
+            if (!t) return;
+            var val = t.getAttribute('data-bubble-style');
+            if (val === 'ice') return;
+            setTimeout(function () {
+                if (typeof renderMessages === 'function') renderMessages(true);
+                decorate();
+            }, 60);
+        }, true);
+    }
+
+    function init() {
+        ensureStyle();
+        addOption();
+        hookOriginal();
+        watchChat();
+        decorate();
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 300); });
+    else setTimeout(init, 300);
+    setTimeout(init, 1500);
+
+    global.CXIceBubble = { refresh: decorate };
+})(window);
