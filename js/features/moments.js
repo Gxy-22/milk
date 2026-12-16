@@ -2618,3 +2618,301 @@
 
     global.CXCloud = { open: openModal, topic: TOPIC, url: SUB_URL };
 })(window);
+
+/* ================================================================
+ *  每日天气提醒 · 可定位 · 梦角穿衣/防晒关怀
+ * ---------------------------------------------------------------
+ *  免费 Open-Meteo API（无需 key）。每天首次进入自动获取天气，
+ *  弹横幅（头像+昵称+内容）并发一条梦角消息。可手动选城市或自动定位。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    var ON_KEY = 'cx_weather_on';          // 开关：1/0
+    var CITY_KEY = 'cx_weather_city';      // {name,lat,lon} 手动选择的城市
+    var DATE_KEY = 'cx_weather_date';      // 上次提醒日期 YYYY-MM-DD
+    var CACHE_KEY = 'cx_weather_cache';    // 最近一次天气数据 {data,ts}
+    var inited = false, fetchedToday = false;
+
+    function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    function dateKey() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+    function enabled() { return lsGet(ON_KEY, '1') !== '0'; }
+    function nick() { try { if (typeof global.CXPartnerNickname === 'function' && global.CXPartnerNickname()) return global.CXPartnerNickname(); } catch (e) {} try { if (typeof settings !== 'undefined' && settings && settings.partnerName) return settings.partnerName; } catch (e) {} return '梦角'; }
+    function avatar() {
+        try {
+            var img = document.querySelector('#partner-avatar img') || document.querySelector('#partner-avatar-container img');
+            if (img && img.src) return img.src;
+        } catch (e) {}
+        return '';
+    }
+    function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+    // 常用城市经纬度（手动选择用）
+    var CITIES = [
+        { name: '北京', lat: 39.9042, lon: 116.4074 },
+        { name: '上海', lat: 31.2304, lon: 121.4737 },
+        { name: '广州', lat: 23.1291, lon: 113.2644 },
+        { name: '深圳', lat: 22.5431, lon: 114.0579 },
+        { name: '杭州', lat: 30.2741, lon: 120.1551 },
+        { name: '成都', lat: 30.5728, lon: 104.0668 },
+        { name: '重庆', lat: 29.5630, lon: 106.5516 },
+        { name: '武汉', lat: 30.5928, lon: 114.3055 },
+        { name: '西安', lat: 34.3416, lon: 108.9398 },
+        { name: '南京', lat: 32.0603, lon: 118.7969 },
+        { name: '天津', lat: 39.3434, lon: 117.3616 },
+        { name: '长沙', lat: 28.2282, lon: 112.9388 },
+        { name: '郑州', lat: 34.7466, lon: 113.6254 },
+        { name: '青岛', lat: 36.0671, lon: 120.3826 },
+        { name: '厦门', lat: 24.4798, lon: 118.0894 },
+        { name: '昆明', lat: 25.0389, lon: 102.7183 },
+        { name: '中国香港', lat: 22.3193, lon: 114.1694 },
+        { name: '中国台北', lat: 25.0330, lon: 121.5654 }
+    ];
+
+    // WMO 天气代码 -> 中文 + 图标
+    function weatherInfo(code) {
+        code = Number(code);
+        if (code === 0) return { label: '晴', icon: '☀️' };
+        if (code === 1) return { label: '大部晴朗', icon: '🌤️' };
+        if (code === 2) return { label: '多云', icon: '⛅' };
+        if (code === 3) return { label: '阴', icon: '☁️' };
+        if (code === 45 || code === 48) return { label: '有雾', icon: '🌫️' };
+        if (code >= 51 && code <= 57) return { label: '毛毛雨', icon: '🌦️' };
+        if (code >= 61 && code <= 67) return { label: '下雨', icon: '🌧️' };
+        if (code >= 71 && code <= 77) return { label: '下雪', icon: '🌨️' };
+        if (code >= 80 && code <= 82) return { label: '阵雨', icon: '🌦️' };
+        if (code >= 85 && code <= 86) return { label: '阵雪', icon: '🌨️' };
+        if (code >= 95) return { label: '雷阵雨', icon: '⛈️' };
+        return { label: '天气多变', icon: '🌈' };
+    }
+
+    // 依据天气生成梦角关怀语
+    function buildCare(info, temp, max, min) {
+        var t = Math.round(temp), hi = Math.round(max), lo = Math.round(min);
+        var lines = [];
+        var label = info.label, icon = info.icon;
+        if (/雷/.test(label)) {
+            lines.push('今天有雷阵雨，出门记得带伞，打雷了就快回家，别让我担心。');
+        } else if (/雪/.test(label)) {
+            lines.push('下雪啦，好冷的样子，一定多穿点、戴上手套帽子，别冻着。');
+        } else if (/雨/.test(label)) {
+            lines.push('今天有雨，记得带伞呀，路滑慢点走，别淋湿了。');
+        } else if (/雾/.test(label)) {
+            lines.push('今天雾蒙蒙的，出门当心路滑，开车的话慢一点哦。');
+        } else if (/阴/.test(label)) {
+            lines.push('今天天色阴沉，早晚可能凉，带件外套准没错。');
+        } else if (/多云/.test(label)) {
+            lines.push('今天多云，太阳时隐时现，早晚凉就加件外套。');
+        } else {
+            // 晴 / 大部晴朗
+            if (hi >= 30) lines.push('今天大太阳，最高 ' + hi + '°，出门一定涂防晒、带遮阳伞，多喝水呀。');
+            else if (hi >= 22) lines.push('今天天气晴朗，暖洋洋的，很适合出门，别晒太久就好。');
+            else lines.push('今天有太阳，最高 ' + hi + '°，太阳底下暖和，但早晚还冷，多穿点。');
+        }
+        if (lo <= 5) lines.push('最低才 ' + lo + '°，记得多穿点，暖暖的才不生病。');
+        else if (lo <= 12) lines.push('早晚有点凉（最低 ' + lo + '°），加件薄外套。');
+        return icon + ' 今天' + label + '，' + t + '°（' + lo + '°~' + hi + '°）。' + lines.join('');
+    }
+
+    // 拉取天气：优先手动城市 -> 浏览器定位 -> 默认北京
+    function fetchWeather(cb) {
+        var city = null;
+        try { city = JSON.parse(lsGet(CITY_KEY, 'null')); } catch (e) {}
+        function request(lat, lon, name) {
+            var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon +
+                '&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min' +
+                '&timezone=auto&forecast_days=1';
+            fetch(url).then(function (r) { return r.json(); }).then(function (j) {
+                var cur = j && j.current, day = j && j.daily;
+                if (!cur || typeof cur.temperature_2m !== 'number') throw new Error('bad data');
+                var info = weatherInfo(cur.weather_code);
+                var result = {
+                    name: name || '当前位置', label: info.label, icon: info.icon,
+                    temp: cur.temperature_2m,
+                    max: day && day.temperature_2m_max ? day.temperature_2m_max[0] : cur.temperature_2m,
+                    min: day && day.temperature_2m_min ? day.temperature_2m_min[0] : cur.temperature_2m,
+                    code: cur.weather_code
+                };
+                result.care = buildCare(info, result.temp, result.max, result.min);
+                lsSet(CACHE_KEY, JSON.stringify({ data: result, ts: Date.now() }));
+                cb(result);
+            }).catch(function () { cb(null); });
+        }
+        if (city && typeof city.lat === 'number' && typeof city.lon === 'number') {
+            request(city.lat, city.lon, city.name); return;
+        }
+        // 尝试浏览器定位
+        if (navigator.geolocation) {
+            try {
+                navigator.geolocation.getCurrentPosition(function (pos) {
+                    request(pos.coords.latitude, pos.coords.longitude, '当前位置');
+                }, function () {
+                    request(39.9042, 116.4074, '北京');
+                }, { timeout: 6000, maximumAge: 3600000 });
+                return;
+            } catch (e) {}
+        }
+        request(39.9042, 116.4074, '北京');
+    }
+
+    function addPartnerMessage(text) {
+        try {
+            if (typeof addMessage === 'function') {
+                addMessage({
+                    id: Date.now(), sender: nick(), text: text, timestamp: new Date(),
+                    status: 'received', favorited: false, note: null, type: 'normal'
+                });
+                return;
+            }
+            if (typeof messages !== 'undefined') {
+                messages.push({ id: Date.now(), sender: nick(), text: text, timestamp: new Date(), status: 'received', type: 'normal' });
+                if (typeof renderMessages === 'function') renderMessages(true);
+            }
+        } catch (e) {}
+    }
+
+    function banner(text) {
+        var name = nick(), av = avatar();
+        try { if (typeof global._sendPartnerNotification === 'function') { global._sendPartnerNotification(name, text, av); return; } } catch (e) {}
+        // 兜底横幅
+        var el = document.getElementById('cx-weather-banner');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'cx-weather-banner';
+            el.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:50%;transform:translateX(-50%) translateY(-120%);z-index:99999;max-width:88vw;padding:10px 14px;border-radius:14px;background:var(--secondary-bg,#fff);color:var(--text-primary,#222);box-shadow:0 8px 30px rgba(0,0,0,.22);border:1px solid var(--border-color,#ddd);font-size:13px;transition:transform .32s;';
+            document.body.appendChild(el);
+        }
+        el.textContent = name + '：' + text;
+        requestAnimationFrame(function () { el.style.transform = 'translateX(-50%) translateY(0)'; });
+        setTimeout(function () { el.style.transform = 'translateX(-50%) translateY(-120%)'; }, 5000);
+    }
+
+    function doRemind(force) {
+        if (!enabled() && !force) return;
+        var today = dateKey();
+        if (!force && fetchedToday) return;
+        if (!force && lsGet(DATE_KEY, '') === today) { fetchedToday = true; return; }
+        var cached = null;
+        try { var c = JSON.parse(lsGet(CACHE_KEY, 'null')); if (c && c.data && Date.now() - c.ts < 3600000) cached = c.data; } catch (e) {}
+        function apply(w) {
+            if (!w) return;
+            fetchedToday = true;
+            lsSet(DATE_KEY, today);
+            banner(w.care);
+            setTimeout(function () { addPartnerMessage(w.care); }, 900);
+        }
+        if (cached) { apply(cached); fetchWeather(function (w) { if (w) lsSet(CACHE_KEY, JSON.stringify({ data: w, ts: Date.now() })); }); }
+        else fetchWeather(apply);
+    }
+
+    /* ---------------- 设置面板 ---------------- */
+    function buildModal() {
+        if (document.getElementById('cx-weather-modal')) return;
+        var m = document.createElement('div');
+        m.className = 'modal';
+        m.id = 'cx-weather-modal';
+        var opts = CITIES.map(function (c) { return '<option value="' + c.lat + ',' + c.lon + '" data-name="' + esc(c.name) + '">' + esc(c.name) + '</option>'; }).join('');
+        m.innerHTML = '' +
+            '<div class="modal-content">' +
+            '  <div class="modal-title"><i class="fas fa-sun"></i><span>每日天气提醒</span></div>' +
+            '  <div style="max-height:66vh;overflow-y:auto;padding-right:4px;font-size:13px;color:var(--text-primary);line-height:1.7;">' +
+            '    <div id="cx-wx-toggle" style="display:flex;align-items:center;gap:12px;background:var(--primary-bg);border:1px solid var(--border-color);border-radius:12px;padding:12px 14px;cursor:pointer;margin-bottom:14px;">' +
+            '      <div style="flex:1;"><div style="font-size:13px;font-weight:600;">每天自动提醒天气</div>' +
+            '        <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">每天首次进入，梦角弹窗提醒穿衣 / 防晒 / 带伞</div></div>' +
+            '      <div id="cx-wx-pill" style="width:44px;height:24px;border-radius:24px;position:relative;transition:.3s;flex-shrink:0;">' +
+            '        <div id="cx-wx-knob" style="position:absolute;width:18px;height:18px;border-radius:50%;background:#fff;top:3px;transition:right .25s;"></div></div>' +
+            '    </div>' +
+            '    <div style="font-weight:600;margin-bottom:6px;">选择城市（不选则自动定位）</div>' +
+            '    <select id="cx-wx-city" style="width:100%;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;margin-bottom:8px;">' +
+            '      <option value="">📍 自动定位（当前位置）</option>' + opts +
+            '    </select>' +
+            '    <div style="font-size:11px;color:var(--text-secondary);margin-bottom:14px;">选了城市就固定用该城市天气；选「自动定位」会请求手机定位权限。</div>' +
+            '    <button id="cx-wx-test" class="modal-btn modal-btn-primary" style="width:100%;margin-bottom:8px;"><i class="fas fa-cloud-sun"></i> 看看今天的提醒</button>' +
+            '    <div id="cx-wx-status" style="font-size:12px;color:var(--text-secondary);min-height:18px;line-height:1.6;"></div>' +
+            '  </div>' +
+            '  <div class="modal-buttons"><button id="cx-wx-close" class="modal-btn modal-btn-secondary">关闭</button></div>' +
+            '</div>';
+        document.body.appendChild(m);
+
+        var sel = m.querySelector('#cx-wx-city');
+        var saved = null;
+        try { saved = JSON.parse(lsGet(CITY_KEY, 'null')); } catch (e) {}
+        if (saved && saved.lat) {
+            var found = false;
+            Array.prototype.forEach.call(sel.options, function (o) { if (o.value === saved.lat + ',' + saved.lon) { sel.value = o.value; found = true; } });
+            if (!found) { var op = document.createElement('option'); op.value = saved.lat + ',' + saved.lon; op.textContent = saved.name || '自定义位置'; op.selected = true; sel.appendChild(op); }
+        }
+        function paint() {
+            var on = enabled();
+            var p = m.querySelector('#cx-wx-pill'), k = m.querySelector('#cx-wx-knob');
+            if (p) p.style.background = on ? 'var(--accent-color)' : 'var(--border-color)';
+            if (k) k.style.right = on ? '3px' : '23px';
+        }
+        paint();
+        m.querySelector('#cx-wx-toggle').addEventListener('click', function () {
+            lsSet(ON_KEY, enabled() ? '0' : '1'); paint();
+        });
+        sel.addEventListener('change', function () {
+            var v = sel.value;
+            if (!v) { lsSet(CITY_KEY, ''); m.querySelector('#cx-wx-status').textContent = '已设为自动定位，下次会请求定位权限。'; return; }
+            var parts = v.split(',');
+            var name = sel.selectedOptions && sel.selectedOptions[0] ? sel.selectedOptions[0].getAttribute('data-name') : '所选城市';
+            lsSet(CITY_KEY, JSON.stringify({ name: name, lat: parseFloat(parts[0]), lon: parseFloat(parts[1]) }));
+            m.querySelector('#cx-wx-status').textContent = '已选择：' + name + '，下次进入按此城市提醒。';
+        });
+        m.querySelector('#cx-wx-test').addEventListener('click', function () {
+            var st = m.querySelector('#cx-wx-status'); st.textContent = '正在获取天气…';
+            lsSet(CACHE_KEY, '');
+            fetchWeather(function (w) {
+                if (!w) { st.textContent = '获取失败，请检查网络后重试。'; return; }
+                st.textContent = '已发送提醒 ✓ ' + w.name + ' ' + w.icon + w.label + ' ' + Math.round(w.temp) + '°';
+                banner(w.care);
+            });
+        });
+        m.querySelector('#cx-wx-close').addEventListener('click', function () { try { hideModal(m); } catch (e) { m.style.display = 'none'; } });
+        m.addEventListener('click', function (e) { if (e.target === m) { try { hideModal(m); } catch (er) { m.style.display = 'none'; } } });
+        // 显示缓存天气
+        try { var c = JSON.parse(lsGet(CACHE_KEY, 'null')); if (c && c.data) m.querySelector('#cx-wx-status').textContent = '最近天气：' + c.data.name + ' ' + c.data.icon + c.data.label + ' ' + Math.round(c.data.temp) + '°'; } catch (e) {}
+    }
+    function openModal() {
+        buildModal();
+        var m = document.getElementById('cx-weather-modal');
+        if (!m) return;
+        try { if (typeof showModal === 'function') showModal(m); else m.style.display = 'flex'; } catch (e) { m.style.display = 'flex'; }
+    }
+    function addMenuEntry() {
+        var grid = document.querySelector('#settings-modal .settings-grid');
+        if (grid && !document.getElementById('cx-weather-settings')) {
+            var card = document.createElement('div');
+            card.className = 'settings-card';
+            card.id = 'cx-weather-settings';
+            card.innerHTML = '<i class="fas fa-sun"></i><span>天气提醒</span>';
+            card.addEventListener('click', openModal);
+            grid.appendChild(card);
+        }
+        var list = document.querySelector('#advanced-modal .settings-item-list');
+        if (list && !document.getElementById('cx-weather-function')) {
+            var item = document.createElement('div');
+            item.className = 'settings-item';
+            item.id = 'cx-weather-function';
+            item.innerHTML = '<i class="fas fa-sun"></i><span>每日天气提醒</span>';
+            item.addEventListener('click', openModal);
+            list.appendChild(item);
+        }
+    }
+    function boot() {
+        addMenuEntry();
+        setInterval(addMenuEntry, 2000);
+        setTimeout(function () { doRemind(false); }, 5000);
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) doRemind(false); });
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+
+    global.CXWeather = {
+        open: openModal,
+        remindNow: function () { doRemind(true); },
+        test: function () { fetchWeather(function (w) { if (w) banner(w.care); }); }
+    };
+})(window);
