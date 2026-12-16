@@ -28,6 +28,8 @@
             my: { name: '', month: 0, day: 0 },
             partner: { name: '', month: 0, day: 0 },
             anniversaries: [],
+            wishes: { my: '', partner: '', anniversary: '' },
+            cardBg: { type: 'preset', preset: 'galaxy', data: '' },
             shown: {}
         };
     }
@@ -40,6 +42,8 @@
             if (!c.my) c.my = { name: '', month: 0, day: 0 };
             if (!c.partner) c.partner = { name: '', month: 0, day: 0 };
             if (!Array.isArray(c.anniversaries)) c.anniversaries = [];
+            if (!c.wishes || typeof c.wishes !== 'object') c.wishes = { my: '', partner: '', anniversary: '' };
+            if (!c.cardBg || typeof c.cardBg !== 'object') c.cardBg = { type: 'preset', preset: 'galaxy', data: '' };
             if (!c.shown || typeof c.shown !== 'object') c.shown = {};
             if (c.enabled === undefined) c.enabled = true;
             return c;
@@ -109,6 +113,28 @@
         return THEMES[((year % THEMES.length) + THEMES.length) % THEMES.length];
     }
 
+    /* ---------------- 祝福卡片固定背景 ---------------- */
+    var CARD_BGS = [
+        { id: 'galaxy', name: '星空紫', css: 'linear-gradient(150deg,#241b4d,#0b1026)' },
+        { id: 'peach', name: '蜜桃粉', css: 'linear-gradient(150deg,#7a2b57,#2b0f24)' },
+        { id: 'mint', name: '薄荷绿', css: 'linear-gradient(150deg,#1c5a4e,#08201c)' },
+        { id: 'gold', name: '鎏金黑', css: 'linear-gradient(150deg,#3a2f12,#0a0a0a)' },
+        { id: 'sunset', name: '暖阳橙', css: 'linear-gradient(150deg,#8a4510,#2b1505)' },
+        { id: 'ocean', name: '深海蓝', css: 'linear-gradient(150deg,#123a5a,#061424)' }
+    ];
+
+    function cardBgCss(bg) {
+        if (bg && bg.type === 'image' && bg.data) {
+            return 'linear-gradient(rgba(0,0,0,.38),rgba(0,0,0,.6)),url(\'' + bg.data + '\')';
+        }
+        if (bg && bg.type === 'preset') {
+            for (var i = 0; i < CARD_BGS.length; i++) {
+                if (CARD_BGS[i].id === bg.preset) return CARD_BGS[i].css;
+            }
+        }
+        return 'linear-gradient(150deg,rgba(32,30,58,.94),rgba(7,8,20,.97))';
+    }
+
     /* ---------------- 样式 ---------------- */
     function injectStyle() {
         if (document.getElementById('cx-birthday-style')) return;
@@ -125,6 +151,19 @@
             '.cx-bd-item{display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(255,255,255,.05);border-radius:10px;padding:8px 10px;font-size:13px}' +
             '.cx-bd-hint{font-size:12px;opacity:.6;line-height:1.6}' +
             '.cx-bd-toggle{display:flex;align-items:center;justify-content:space-between;padding:8px 0;font-size:14px}' +
+            '.cx-bd-textarea{width:100%;min-height:76px;resize:vertical;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.15);color:inherit;border-radius:10px;padding:9px 11px;font-size:13px;line-height:1.6;font-family:inherit}' +
+            '.cx-bd-field-label{font-size:12px;opacity:.72;margin:6px 0 4px}' +
+            '.cx-bd-bg-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}' +
+            '.cx-bd-bg-item{border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);border-radius:11px;padding:6px;color:inherit;cursor:pointer;display:flex;flex-direction:column;gap:5px;align-items:center}' +
+            '.cx-bd-bg-item.active{border-color:#ff8fab;box-shadow:0 0 0 1px #ff8fab,0 0 14px rgba(255,143,171,.25)}' +
+            '.cx-bd-bg-swatch{display:block;width:100%;height:42px;border-radius:7px;border:1px solid rgba(255,255,255,.12)}' +
+            '.cx-bd-bg-name{font-size:11px;opacity:.82}' +
+            '.cx-bd-upload-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}' +
+            '.cx-bd-upload-row label{cursor:pointer}' +
+            '.cx-bd-bg-preview{margin-top:10px}' +
+            '.cx-bd-bg-thumb{width:100%;height:96px;border-radius:10px;background-size:cover;background-position:center;border:1px solid rgba(255,255,255,.18)}' +
+            '.cx-bd-bg-preview span{display:block;font-size:11px;opacity:.6;margin-top:4px}' +
+            '.cx-bd-wish-card.has-photo{background-size:cover;background-position:center}' +
             /* 特效层 */
             '#cx-bd-fx{position:fixed;inset:0;z-index:100000;display:none;background:#000}' +
             '#cx-bd-fx canvas{position:absolute;inset:0;width:100%;height:100%}' +
@@ -193,9 +232,34 @@
             '        <button class="cx-bd-btn small" id="cx-bd-an-add">添加</button>' +
             '      </div>' +
             '      <div class="cx-bd-list" id="cx-bd-an-list"></div>' +
+            '      <div class="cx-bd-row"><button class="cx-bd-btn small" data-preview="anniversary">预览纪念日卡片</button></div>' +
             '    </div>' +
 
-            '    <div class="cx-bd-hint">说明：生日按「月 / 日」每年重复；到了那天打开网站会自动播放特效并弹出祝福语。每一年的主题配色和祝福语都不同 🎉 纪念日从你填的那一年开始算"第 N 年"。</div>' +
+            '    <div class="cx-bd-card">' +
+            '      <div class="cx-bd-label" style="font-weight:700">✍️ 自定义祝福语</div>' +
+            '      <div class="cx-bd-hint" style="margin-bottom:6px">留空就使用每年自动轮换的内置祝福。可填 {n} 代表名字，{y} 代表第几年。</div>' +
+            '      <div class="cx-bd-field-label">我的生日（梦角对我说）</div>' +
+            '      <textarea class="cx-bd-textarea" id="cx-bd-wish-my" maxlength="300" placeholder="例如：{n}，新的一岁，我会一直陪着你。"></textarea>' +
+            '      <div class="cx-bd-field-label">' + esc(partnerName()) + '的生日（我对梦角说）</div>' +
+            '      <textarea class="cx-bd-textarea" id="cx-bd-wish-pa" maxlength="300" placeholder="例如：生日快乐，{n}，愿你想要的都拥有。"></textarea>' +
+            '      <div class="cx-bd-field-label">纪念日祝福</div>' +
+            '      <textarea class="cx-bd-textarea" id="cx-bd-wish-an" maxlength="300" placeholder="例如：第 {y} 年了，我们的故事还在继续。"></textarea>' +
+            '    </div>' +
+
+            '    <div class="cx-bd-card">' +
+            '      <div class="cx-bd-label" style="font-weight:700">🖼️ 祝福卡片背景</div>' +
+            '      <div class="cx-bd-hint" style="margin-bottom:4px">选一个固定背景，或上传自己的图片。</div>' +
+            '      <div class="cx-bd-bg-grid" id="cx-bd-bg-grid"></div>' +
+            '      <div class="cx-bd-upload-row">' +
+            '        <label class="cx-bd-btn small" for="cx-bd-bg-file">上传图片</label>' +
+            '        <input type="file" id="cx-bd-bg-file" accept="image/*" hidden>' +
+            '        <button class="cx-bd-btn ghost small" id="cx-bd-bg-remove">移除图片</button>' +
+            '      </div>' +
+            '      <div class="cx-bd-bg-preview" id="cx-bd-bg-preview"></div>' +
+            '      <div class="cx-bd-hint" style="margin-top:6px">支持 JPG / PNG，建议竖图；图片会自动压缩后保存，并随全量备份一起保留。</div>' +
+            '    </div>' +
+
+            '    <div class="cx-bd-hint">说明：生日按「月 / 日」每年重复；到了那天打开网站会自动播放特效并弹出祝福语。自定义祝福语留空时，每一年的主题配色和内置祝福语都不同 🎉 纪念日从你填的那一年开始算"第 N 年"。</div>' +
 
             '    <div class="cx-bd-row" style="margin-top:14px;justify-content:flex-end">' +
             '      <button class="cx-bd-btn" id="cx-bd-save">保存设置</button>' +
@@ -214,6 +278,33 @@
             save();
         });
         document.getElementById('cx-bd-an-add').addEventListener('click', addAnniversaryFromUI);
+
+        var bgGrid = document.getElementById('cx-bd-bg-grid');
+        if (bgGrid) {
+            bgGrid.addEventListener('click', function (e) {
+                var item = e.target.closest ? e.target.closest('[data-bg]') : null;
+                if (!item) return;
+                var c = cfg(); if (!c) return;
+                c.cardBg = { type: 'preset', preset: item.getAttribute('data-bg'), data: '' };
+                save(); renderBgUI();
+            });
+        }
+        var bgFile = document.getElementById('cx-bd-bg-file');
+        if (bgFile) {
+            bgFile.addEventListener('change', function () {
+                if (this.files && this.files[0]) handleBgFile(this.files[0]);
+                this.value = '';
+            });
+        }
+        var bgRemove = document.getElementById('cx-bd-bg-remove');
+        if (bgRemove) {
+            bgRemove.addEventListener('click', function () {
+                var c = cfg(); if (!c) return;
+                c.cardBg = { type: 'preset', preset: 'galaxy', data: '' };
+                save(); renderBgUI();
+                notify('已恢复默认背景', 'success');
+            });
+        }
 
         modal.querySelectorAll('[data-preview]').forEach(function (b) {
             b.addEventListener('click', function () { preview(this.getAttribute('data-preview')); });
@@ -235,9 +326,78 @@
         set('cx-bd-pa-name', c.partner.name);
         set('cx-bd-pa-m', c.partner.month || '');
         set('cx-bd-pa-d', c.partner.day || '');
+        set('cx-bd-wish-my', c.wishes.my);
+        set('cx-bd-wish-pa', c.wishes.partner);
+        set('cx-bd-wish-an', c.wishes.anniversary);
         var tg = document.getElementById('cx-bd-toggle-btn');
         if (tg) tg.textContent = c.enabled ? '开' : '关';
         renderAnnList();
+        renderBgUI();
+    }
+
+    function renderBgUI() {
+        var c = cfg(); if (!c) return;
+        var grid = document.getElementById('cx-bd-bg-grid');
+        if (grid) {
+            grid.innerHTML = '';
+            CARD_BGS.forEach(function (bg) {
+                var item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'cx-bd-bg-item' + (c.cardBg.type === 'preset' && c.cardBg.preset === bg.id ? ' active' : '');
+                item.setAttribute('data-bg', bg.id);
+                item.innerHTML = '<span class="cx-bd-bg-swatch" style="background:' + bg.css + '"></span>' +
+                    '<span class="cx-bd-bg-name">' + bg.name + '</span>';
+                grid.appendChild(item);
+            });
+        }
+        var preview = document.getElementById('cx-bd-bg-preview');
+        if (preview) {
+            if (c.cardBg.type === 'image' && c.cardBg.data) {
+                preview.innerHTML = '';
+                var thumb = document.createElement('div');
+                thumb.className = 'cx-bd-bg-thumb';
+                thumb.style.backgroundImage = 'url(\'' + c.cardBg.data + '\')';
+                var tip = document.createElement('span');
+                tip.textContent = '已选择上传的图片';
+                preview.appendChild(thumb);
+                preview.appendChild(tip);
+            } else {
+                preview.innerHTML = '';
+            }
+        }
+    }
+
+    function handleBgFile(file) {
+        if (!file) return;
+        if (!/^image\//.test(file.type)) { notify('请选择图片文件', 'warning'); return; }
+        if (file.size > 8 * 1024 * 1024) { notify('图片不能超过 8MB', 'warning'); return; }
+        var reader = new FileReader();
+        reader.onload = function (e) {
+            var img = new Image();
+            img.onload = function () {
+                var maxSide = 960;
+                var w = img.naturalWidth || img.width;
+                var h = img.naturalHeight || img.height;
+                var scale = Math.min(1, maxSide / Math.max(w, h));
+                var cw = Math.max(1, Math.round(w * scale));
+                var ch = Math.max(1, Math.round(h * scale));
+                var cv = document.createElement('canvas');
+                cv.width = cw; cv.height = ch;
+                var cx = cv.getContext('2d');
+                cx.fillStyle = '#0b1026';
+                cx.fillRect(0, 0, cw, ch);
+                cx.drawImage(img, 0, 0, cw, ch);
+                var data = cv.toDataURL('image/jpeg', 0.82);
+                var c = cfg(); if (!c) return;
+                c.cardBg = { type: 'image', preset: '', data: data };
+                save(); renderBgUI();
+                notify('背景图片已保存', 'success');
+            };
+            img.onerror = function () { notify('图片读取失败，请换一张', 'warning'); };
+            img.src = e.target.result;
+        };
+        reader.onerror = function () { notify('图片读取失败', 'warning'); };
+        reader.readAsDataURL(file);
     }
 
     function renderAnnList() {
@@ -301,6 +461,9 @@
         c.partner.name = val('cx-bd-pa-name');
         c.partner.month = Math.min(12, num('cx-bd-pa-m'));
         c.partner.day = num('cx-bd-pa-d');
+        c.wishes.my = val('cx-bd-wish-my');
+        c.wishes.partner = val('cx-bd-wish-pa');
+        c.wishes.anniversary = val('cx-bd-wish-an');
         save();
         notify('已保存 🎂', 'success');
     }
@@ -838,6 +1001,17 @@
         var iconSvg = wishIcon(hit.kind === 'anniversary' ? 'heart' : 'cake', theme);
         var from = hit.kind === 'partner' ? ('—— ' + hit.who) : ('—— ' + partnerName() + ' 祝');
 
+        var c = cfg();
+        var custom = c && c.wishes && (
+            hit.kind === 'anniversary' ? c.wishes.anniversary :
+            (hit.kind === 'partner' ? c.wishes.partner : c.wishes.my)
+        );
+        if (custom && String(custom).trim()) {
+            text = String(custom).trim().replace(/\{n\}/g, hit.who).replace(/\{y\}/g, hit.year || 'N');
+        }
+        var bgStyle = cardBgCss(c && c.cardBg);
+        var photoClass = (c && c.cardBg && c.cardBg.type === 'image' && c.cardBg.data) ? ' has-photo' : '';
+
         var box = document.getElementById('cx-bd-wish');
         if (!box) {
             box = document.createElement('div');
@@ -845,7 +1019,7 @@
             document.body.appendChild(box);
         }
         box.innerHTML =
-            '<div class="cx-bd-wish-card" style="background:linear-gradient(150deg,' + theme.bg2 + ',' + theme.bg1 + ')">' +
+            '<div class="cx-bd-wish-card' + photoClass + '" style="background:' + bgStyle + '">' +
             '  <div class="cx-bd-wish-emoji">' + iconSvg + '</div>' +
             '  <div class="cx-bd-wish-title">' + esc(title) + '</div>' +
             '  <div class="cx-bd-wish-sub">' + year + ' · ' + theme.name + ' 特别版</div>' +
