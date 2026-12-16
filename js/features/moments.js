@@ -2679,11 +2679,15 @@
         if (testBtn) testBtn.addEventListener('click', function () {
             var s = m.querySelector('#cx-cloud-status');
             if (s) s.textContent = '正在发送测试推送…';
+            // 中文标题必须按 RFC 2047 编码为纯 ASCII，否则浏览器 fetch 会报 "non ISO-8859-1 code point"
+            var encTitle = 'Milk';
+            try { encTitle = '=?UTF-8?B?' + btoa(unescape(encodeURIComponent('四哥'))) + '?='; } catch (e) {}
             fetch('https://ntfy.sh/' + TOPIC, {
                 method: 'POST',
-                headers: { 'Title': '四哥', 'Tags': 'speech_balloon', 'Icon': 'https://github.com/Gxy-22.png' },
+                headers: { 'Title': encTitle, 'Tags': 'speech_balloon', 'Icon': 'https://github.com/Gxy-22.png' },
                 body: '这是一条测试推送 ✦ 收到就说明设置成功啦！'
-            }).then(function () {
+            }).then(function (r) {
+                if (r && !r.ok) throw new Error('HTTP ' + r.status);
                 if (s) s.textContent = '已发送 ✓ 看看手机 ntfy 有没有弹出来';
             }).catch(function (e) {
                 if (s) s.textContent = '发送失败：' + (e && e.message ? e.message : '网络错误');
