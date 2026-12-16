@@ -2063,12 +2063,9 @@
             var changed = false;
             if ('cxSpeech' in settings) { delete settings.cxSpeech; changed = true; }
             if ('cxVoice' in settings) { delete settings.cxVoice; changed = true; }
-            var cu = settings.partnerMessageCustomSoundUrl || '';
-            if (cu.indexOf('data:audio/wav;base64,') === 0) {
-                settings.partnerMessageCustomSoundUrl = '';
-                settings.partnerMessageSoundPreset = 'tone_low';
-                changed = true;
-            }
+            // 注：原先会在此清空 partnerMessageCustomSoundUrl 里的 wav（清理旧声线残留）。
+            // 声线功能已删除，且内置的「精选音效」同样使用 wav data URL，继续清理会误伤新音效，
+            // 故移除该段；旧声线残留早已在历史版本清理完毕，不会新增。
             if (changed && typeof saveData === 'function') {
                 try { var pr = saveData(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
             }
@@ -3032,5 +3029,286 @@
         open: openModal,
         remindNow: function () { doRemind(true); },
         test: function () { fetchWeather(function (w) { if (w) banner(w.care); }); }
+    };
+})(window);
+
+/* ================================================================
+ *  内置精选音效包 (cx-sfx)
+ * ---------------------------------------------------------------
+ *  只依赖 moments.js 单文件。用 OfflineAudioContext 把一段段“配方”
+ *  合成为真实的 WAV(data URL)，写进各音效类别的 customSoundUrl，
+ *  于是现有 playSound() 会走 `new Audio(url)` 分支播放，声音远比
+ *  原来的单音蜂鸣好听（多音符旋律 + 泛音 + 衰减包络）。
+ *  设置页 4 个下拉框会多出一个「内置精选」分组，选中即试听、随备份走。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    /* 每个配方：一组音符 [频率(Hz), 相对起始秒, 时长秒, 波形, 音量] */
+    var SFX = {
+        sfx_chime: {
+            name: '🌸 风铃轻响',
+            notes: [[1318.5, 0, 0.9, 'sine', 0.5], [1760, 0.08, 0.8, 'sine', 0.34],
+                    [2093, 0.16, 0.7, 'sine', 0.24], [2637, 0.26, 0.6, 'sine', 0.14]]
+        },
+        sfx_piano: {
+            name: '🎹 温柔钢琴',
+            notes: [[523.25, 0, 0.7, 'triangle', 0.5], [659.25, 0.13, 0.7, 'triangle', 0.42],
+                    [783.99, 0.26, 0.8, 'triangle', 0.36], [1046.5, 0.4, 0.9, 'sine', 0.2]]
+        },
+        sfx_marimba: {
+            name: '🎵 木琴跳跃',
+            notes: [[659.25, 0, 0.35, 'triangle', 0.5], [880, 0.1, 0.35, 'triangle', 0.44],
+                    [1174.66, 0.2, 0.4, 'triangle', 0.34], [1567.98, 0.3, 0.5, 'sine', 0.2]]
+        },
+        sfx_droplet: {
+            name: '💧 清透水滴',
+            notes: [[1046.5, 0, 0.18, 'sine', 0.55], [1567.98, 0.09, 0.3, 'sine', 0.35],
+                    [2093, 0.18, 0.45, 'sine', 0.18]]
+        },
+        sfx_star: {
+            name: '✨ 星光闪烁',
+            notes: [[1046.5, 0, 0.5, 'sine', 0.4], [1567.98, 0.12, 0.5, 'sine', 0.36],
+                    [2093, 0.24, 0.6, 'sine', 0.3], [2637, 0.36, 0.7, 'sine', 0.2],
+                    [3136, 0.46, 0.7, 'sine', 0.12]]
+        },
+        sfx_bell: {
+            name: '🔔 甜蜜叮咚',
+            notes: [[783.99, 0, 0.6, 'sine', 0.5], [987.77, 0.16, 0.75, 'sine', 0.42],
+                    [1318.5, 0.34, 0.9, 'sine', 0.28]]
+        },
+        sfx_bubble: {
+            name: '🫧 泡泡俏皮',
+            notes: [[523.25, 0, 0.16, 'sine', 0.45], [698.46, 0.09, 0.16, 'sine', 0.42],
+                    [880, 0.18, 0.3, 'sine', 0.34], [1046.5, 0.27, 0.45, 'triangle', 0.16]]
+        },
+        sfx_soft: {
+            name: '☁️ 柔和双音',
+            notes: [[659.25, 0, 0.5, 'sine', 0.42], [830.61, 0.18, 0.7, 'sine', 0.3],
+                    [659.25, 0.42, 0.6, 'sine', 0.16]]
+        }
+    };
+
+    var cache = {};   // id -> dataURL（会话内缓存，避免重复合成）
+
+    function totalDur(notes) {
+        var t = 0;
+        notes.forEach(function (n) { t = Math.max(t, n[1] + n[2]); });
+        return t + 0.12;
+    }
+
+    // 串行渲染队列：多个 OfflineAudioContext 同时渲染会互相抢资源导致个别失败
+    var renderQueue = Promise.resolve();
+    // 用离线音频上下文把配方渲染成 WAV 的 data URL（对外入口，排队执行）
+    function synth(id) {
+        if (cache[id]) return Promise.resolve(cache[id]);
+        if (!SFX[id]) return Promise.resolve('');
+        renderQueue = renderQueue.then(function () { return doSynth(id); }).catch(function () { return ''; });
+        return renderQueue;
+    }
+
+    function doSynth(id) {
+        if (cache[id]) return Promise.resolve(cache[id]);
+        var recipe = SFX[id];
+        if (!recipe) return Promise.resolve('');
+        var OAC = global.OfflineAudioContext || global.webkitOfflineAudioContext;
+        if (!OAC) return Promise.resolve('');
+        try {
+            var sr = 22050; // 通知音够用，体积减半
+            var dur = totalDur(recipe.notes);
+            var ctx = new OAC(1, Math.ceil(sr * dur), sr);
+            var master = ctx.createGain();
+            master.gain.value = 0.9;
+            master.connect(ctx.destination);
+            recipe.notes.forEach(function (n) {
+                var freq = n[0], start = n[1], len = n[2], type = n[3] || 'sine', vol = n[4] || 0.3;
+                var osc = ctx.createOscillator();
+                var g = ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, start);
+                // 轻微上扬，听起来更“活”
+                osc.frequency.exponentialRampToValueAtTime(freq * 1.008, start + len);
+                g.gain.setValueAtTime(0.0001, start);
+                g.gain.exponentialRampToValueAtTime(vol, start + 0.012);
+                g.gain.exponentialRampToValueAtTime(0.0001, start + len);
+                osc.connect(g);
+                g.connect(master);
+                osc.start(start);
+                osc.stop(start + len + 0.02);
+                // 叠一层高八度泛音，音色更亮
+                var osc2 = ctx.createOscillator();
+                var g2 = ctx.createGain();
+                osc2.type = 'sine';
+                osc2.frequency.setValueAtTime(freq * 2, start);
+                g2.gain.setValueAtTime(0.0001, start);
+                g2.gain.exponentialRampToValueAtTime(vol * 0.18, start + 0.012);
+                g2.gain.exponentialRampToValueAtTime(0.0001, start + len * 0.8);
+                osc2.connect(g2);
+                g2.connect(master);
+                osc2.start(start);
+                osc2.stop(start + len + 0.02);
+            });
+            return ctx.startRendering().then(function (buf) {
+                var url = encodeWav(buf.getChannelData(0), sr);
+                cache[id] = url;
+                return url;
+            }).catch(function () { return ''; });
+        } catch (e) { return Promise.resolve(''); }
+    }
+
+    function encodeWav(samples, sampleRate) {
+        var n = samples.length;
+        var buffer = new ArrayBuffer(44 + n * 2);
+        var view = new DataView(buffer);
+        function str(off, s) { for (var i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); }
+        str(0, 'RIFF'); view.setUint32(4, 36 + n * 2, true); str(8, 'WAVE');
+        str(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true); str(36, 'data'); view.setUint32(40, n * 2, true);
+        var off = 44;
+        for (var i = 0; i < n; i++) {
+            var s = Math.max(-1, Math.min(1, samples[i]));
+            view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+            off += 2;
+        }
+        var bytes = new Uint8Array(buffer);
+        var bin = '';
+        var chunk = 0x8000;
+        for (var j = 0; j < bytes.length; j += chunk) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(j, j + chunk));
+        }
+        return 'data:audio/wav;base64,' + global.btoa(bin);
+    }
+
+    /* 4 个类别：下拉框 id -> 设置里存 URL 的键名 */
+    var CATS = [
+        { sel: 'sound-my-send-preset', urlKey: 'mySendCustomSoundUrl' },
+        { sel: 'sound-partner-message-preset', urlKey: 'partnerMessageCustomSoundUrl' },
+        { sel: 'sound-my-poke-preset', urlKey: 'myPokeCustomSoundUrl' },
+        { sel: 'sound-partner-poke-preset', urlKey: 'partnerPokeCustomSoundUrl' }
+    ];
+
+    function save() { try { if (typeof saveData === 'function') saveData(); } catch (e) {} }
+    function notify(m) { try { if (typeof showNotification === 'function') showNotification(m, 'success'); } catch (e) {} }
+
+    // 往下拉框追加“内置精选”分组（只做一次）
+    function injectOptions() {
+        CATS.forEach(function (cat) {
+            var el = document.getElementById(cat.sel);
+            if (!el || el.querySelector('optgroup[data-cx-sfx]')) return;
+            var grp = document.createElement('optgroup');
+            grp.setAttribute('data-cx-sfx', '1');
+            grp.label = '内置精选 · 更好听';
+            Object.keys(SFX).forEach(function (id) {
+                var o = document.createElement('option');
+                o.value = id;
+                o.textContent = SFX[id].name;
+                grp.appendChild(o);
+            });
+            el.appendChild(grp);
+            el.addEventListener('change', function () {
+                var v = el.value;
+                if (SFX[v]) {
+                    synth(v).then(function (url) {
+                        if (!url) { notify('音效生成失败，请重试'); return; }
+                        if (typeof settings === 'undefined' || !settings) return;
+                        settings[cat.urlKey] = url;
+                        save();
+                        // 生成完成后试听一次
+                        try { if (typeof playSound === 'function') playSound(categoryOf(cat.sel)); } catch (e) {}
+                    });
+                } else {
+                    // 选回内置旧音效/无音效/kakaotalk → 清掉本类别的自定义 URL
+                    if (typeof settings !== 'undefined' && settings && settings[cat.urlKey]) {
+                        // 仅清除由本包写入的 data URL，避免动到用户自己上传的 mp3/base64
+                        var cur = String(settings[cat.urlKey] || '');
+                        if (Object.keys(cache).some(function (id) { return cache[id] === cur; }) ||
+                            cur.indexOf('data:audio/wav;base64,') === 0) {
+                            settings[cat.urlKey] = '';
+                            save();
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    function categoryOf(sel) {
+        if (sel === 'sound-my-send-preset') return 'my_send';
+        if (sel === 'sound-partner-message-preset') return 'partner_message';
+        if (sel === 'sound-my-poke-preset') return 'my_poke';
+        return 'partner_poke';
+    }
+
+    // 用户之前已选的精选音效，其 data URL 已直接存在 settings 里，playSound 可直接使用，
+    // 这里无需重新合成（避免启动瞬间排队 8 个渲染任务抢占资源）。
+    function adoptExisting() { /* no-op：保留占位，避免改动调用处 */ }
+
+    // 首次启用：为没有自定义音频的类别自动换上精选音效（只做一次）
+    // 串行 + 失败重试：页面刚加载时音频子系统未就绪，首个渲染可能失败
+    var INIT_KEY = 'cx_sfx_applied_v1';
+    function autoApplyOnce() {
+        try { if (localStorage.getItem(INIT_KEY) === '1') return; } catch (e) { return; }
+        if (typeof settings === 'undefined' || !settings) return;
+        var defaults = [
+            ['sfx_chime', 'partnerMessageCustomSoundUrl'],
+            ['sfx_bell', 'mySendCustomSoundUrl'],
+            ['sfx_droplet', 'partnerPokeCustomSoundUrl'],
+            ['sfx_bubble', 'myPokeCustomSoundUrl']
+        ];
+        var i = 0;
+        function next() {
+            if (i >= defaults.length) {
+                try { localStorage.setItem(INIT_KEY, '1'); } catch (e) {}
+                save();
+                return;
+            }
+            var d = defaults[i++];
+            var cur = String(settings[d[1]] || '');
+            if (cur) { next(); return; } // 用户已有自定义音频，不动
+            function attempt(retry) {
+                synth(d[0]).then(function (url) {
+                    if (!url && retry) {
+                        // 失败则稍等再重试一次（给音频子系统就绪时间）
+                        setTimeout(function () { attempt(false); }, 600);
+                        return;
+                    }
+                    if (url) settings[d[1]] = url;
+                    save();
+                    next();
+                });
+            }
+            attempt(true);
+        }
+        next();
+    }
+
+    function boot() {
+        injectOptions();
+        adoptExisting();
+        setTimeout(autoApplyOnce, 3500);
+        // 设置面板是延迟注入的，轮询补挂
+        var tries = 0;
+        var t = setInterval(function () {
+            injectOptions();
+            if (++tries > 40) clearInterval(t);
+        }, 500);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+
+    global.CXSfx = {
+        list: SFX,
+        synth: synth,
+        // 供外部/测试调用：把某音效设为某类别
+        apply: function (sfxId, urlKey) {
+            return synth(sfxId).then(function (url) {
+                if (url && typeof settings !== 'undefined' && settings) {
+                    settings[urlKey] = url; save();
+                }
+                return url;
+            });
+        }
     };
 })(window);
