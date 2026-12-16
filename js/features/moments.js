@@ -1526,3 +1526,33 @@
         if (tryClean() || ++tries > 150) clearInterval(timer);
     }, 100);
 })();
+
+
+/* ================================================================
+ *  自动加载生日特效模块
+ *  ----------------------------------------------------------------
+ *  即使 index.html 没有显式引用 birthday.js，这里也会自动加载。
+ *  等页面 load 后再检查，避免与静态引用重复加载。
+ * ================================================================ */
+(function () {
+    'use strict';
+    function loadBirthday() {
+        try {
+            if (window.Birthday) return;
+            var scripts = document.getElementsByTagName('script');
+            for (var i = 0; i < scripts.length; i++) {
+                if (scripts[i].src && scripts[i].src.indexOf('birthday.js') >= 0) return;
+            }
+            var s = document.createElement('script');
+            s.src = 'js/features/birthday.js';
+            s.async = false;
+            s.onerror = function () {};
+            document.body.appendChild(s);
+        } catch (e) {}
+    }
+    if (document.readyState === 'complete') {
+        setTimeout(loadBirthday, 0);
+    } else {
+        window.addEventListener('load', function () { setTimeout(loadBirthday, 0); });
+    }
+})();
