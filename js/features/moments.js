@@ -16,6 +16,8 @@
     var STORE_KEY = 'moments';
     var MAX_IMAGES = 9;
     var MAX_IMG_BYTES = 5 * 1024 * 1024;
+    var MAX_VIDEOS = 3;
+    var MAX_VIDEO_BYTES = 20 * 1024 * 1024; // 视频较大，放宽到 20MB；仍存本地、随备份走
 
     var posts = [];          // 当前动态列表
     var filter = 'all';      // all | me | partner
@@ -201,29 +203,114 @@
         return pick(GENERIC_POST);
     }
 
-    // 梦角对"我的评论"的回复：短应答结合正文，其余依据评论本身语义
+    /* ---- 意图分类回复引擎：按评论真实意图回应，绝不用“我也是这么想的”这类万能附和 ---- */
+    function compactText(s) {
+        return String(s || '').trim()
+            .replace(/^(?:嘿嘿嘿|嘿嘿|哈哈哈|哈哈|呵呵|嘻嘻|嗯嗯|嗯|额|呃|诶|欸|啊)[，,。.!！~～\s]*/, '')
+            .trim();
+    }
+    function intentReply(comment, postText) {
+        var c = String(comment || '').trim();
+        var pt = String(postText || '').trim();
+        var core = compactText(c);
+
+        // 1) 亲密动作：抱抱 / 亲亲 / 贴贴（强信号，优先，避免“抱你”被误判）
+        if (/(抱抱|抱一下|抱住|抱你|抱紧|给你抱|亲亲|亲一口|亲吻|啵啵|么么|贴贴|蹭蹭|搂搂|mua)/i.test(c)) {
+            if (/(亲|啵|么么|mua|吻)/i.test(c)) {
+                return pick(['啵~ 我也亲亲你 ♡', '嘿嘿，被你亲得好开心', 'mua~ 你也是', '亲亲，甜到心里了 ✦']);
+            }
+            return pick(['抱抱你，被你抱住好暖 ♡', '来，抱紧你~', '现成的抱抱，我收下啦', '有你抱着，什么都不想了 ✦']);
+        }
+
+        // 2) 信任 / 安心
+        if (/(有你在|你在就|你在才|放心|安心|靠你|依靠你|交给你|交给我|踏实|有你在我)/.test(c)) {
+            return pick(['有我在，你放心 ♡', '我一直都在呀', '交给我，没问题的', '被你信任的感觉真好 ✦']);
+        }
+
+        // 3) 表白 / 思念（带宾语，避免“过成自己喜欢的”被误判为表白）
+        if (/(想你|好想你|很想你|想死你|想念你|喜欢你|好喜欢你|我爱你|好爱你|爱你|想和你|离不开你)/.test(c)) {
+            return pick(['我也想你 ♡', '我也是，一直都喜欢你', '被你这么一说，心里暖暖的', '嗯，我也是呢']);
+        }
+
+        // 4) 夸赞对方
+        if (/(你好棒|你真棒|你最好|你真好|太厉害|好厉害|好可爱|好漂亮|好帅|真好看|你好乖|喜欢你发的)/.test(c)) {
+            return pick(['被你夸得有点不好意思了 🥰', '嘿嘿，谢谢你喜欢~', '你这么说我会骄傲的 ✦']);
+        }
+
+        // 5) 问句：要“回答”，不能附和。结合正文给贴合的回应
+        var isQ = /[?？]/.test(c) || /(为什么|为啥|干嘛|干什么|怎么|怎样|什么时候|哪里|哪儿|哪个|是不是|有没有|能不能|可不可以)/.test(c);
+        if (isQ) {
+            if (pt && /(翘|笑|开心|乐|嘴角|美)/.test(pt)) {
+                return pick(['因为想到你呀，嘴角就压不住了 ♡', '因为你呀，忍不住就笑了', '看到你就开心，藏都藏不住 ✦']);
+            }
+            if (pt && /(累|困|睡|疲惫|辛苦)/.test(pt)) {
+                return pick(['因为有点累啦，不过想想你就又有劲了', '还好啦，能撑住~', '你是想让我早点休息吧 ♡']);
+            }
+            return pick(['你猜~', '因为是你问的呀 ♡', '因为生活里有你呀 ✦', '这个嘛，我慢慢说给你听']);
+        }
+
+        // 6) 关心我
+        if (/(照顾好自己|早点睡|别熬夜|多喝水|别太累|注意身体|好好吃饭|别着凉|记得吃饭|别饿着)/.test(c)) {
+            return pick(['知道啦，你也是 ♡', '嗯嗯，我会的，放心~', '被你惦记着真幸福 ✦']);
+        }
+
+        // 7) 负面情绪与疲惫
+        if (/(难过|伤心|想哭|委屈|崩溃|难受|失落)/.test(c)) {
+            return pick(['抱抱你，有我在呢', '别难过，我陪着你', '想哭就哭吧，我不走开', '我在这里，慢慢说']);
+        }
+        if (/(累|困|疲惫|加班|熬夜|烦)/.test(c)) {
+            return pick(['辛苦啦，快去休息 ♡', '别太累，我心疼你', '累了就靠着我，一直在']);
+        }
+
+        // 8) 开心
+        if (/(开心|快乐|高兴|幸福|哈哈|嘿嘿|笑死|好笑)/.test(c)) {
+            return pick(['看到你开心，我也跟着笑了 ✦', '你的快乐我也收到啦', '哈哈，和你一样开心']);
+        }
+
+        // 9) 吃
+        if (/(吃|饭|饿|奶茶|美食|蛋糕|火锅|零食|好吃)/.test(c)) {
+            return matchReply(c);
+        }
+
+        // 10) 生活感悟 / 认同（只有这类才用附和）
+        if (/(说得对|说的对|没错|确实|就是这样|深有体会|同感|过成自己|喜欢的样子|喜欢就好|知足|顺其自然|好好生活|想开了|有道理)/.test(c)) {
+            return pick(['对呀，按自己喜欢的方式过就好 ♡', '说得真好，我们一起这样过 ✦', '嗯，被你这么一点拨，我心里也亮堂了', '是这个道理，你总是想得很明白']);
+        }
+
+        // 11) 谢谢
+        if (/(谢谢|感谢|thanks)/i.test(c)) {
+            return pick(['不用谢，我们之间不用客气', '和我还客气什么呀 ♡']);
+        }
+
+        // 12) 晚安 / 早安
+        if (/(晚安|好梦|睡吧)/.test(c)) return pick(['晚安，好梦 ✦', '晚安啦，做个好梦']);
+        if (/(早安|早上好|起床)/.test(c)) return pick(['早安呀 ✦', '早上好，今天也一起加油']);
+
+        // 13) 短应答：抓正文里真正的话题来接
+        if (/^(嗯|嗯嗯|嗯嗯嗯|哦|噢|好|好的|对|对呀|对啊|是的|确实|没错|啊|呀|啦|嗯呐)[，,。.!！~～\s]*$/.test(c)) {
+            if (pt) { var pHit = matchReply(pt); if (pHit) return pHit; }
+            return pick(['嗯嗯，你懂我 ♡', '对吧~', '被你这么一说，开心多了']);
+        }
+
+        return null;
+    }
+
+    // 梦角对"我的评论"的回复：先走意图分类引擎，兜底也只做真诚倾听，绝不万能附和
     function genReplyToComment(commentText, postText) {
         var c = String(commentText || '').trim();
         var pt = String(postText || '').trim();
-        // 1) 评论是纯短应答（“对”“嗯嗯”“确实”…）→ 先抓正文里真正的话题来接，避免“嗯嗯”被当成生活感悟
-        var shortAgree = /^(对|对呀|对啊|嗯|嗯嗯|是的|确实|没错|好|好的|同意|同感|真的|是啊|是呀|哈哈|哈哈哈|有道理)[呀啊啦哈呢嗯。.!！~～\s]*$/;
-        if (shortAgree.test(c)) {
-            if (pt) {
-                var pHit = matchReply(pt);
-                if (pHit) return pick(['嗯嗯，' + pHit, pHit, '对呀，' + pHit]);
-            }
-            return pick(['嗯嗯，你懂我 ♡', '对吧，我也这么想 ✦', '被你这么一说，开心多了']);
-        }
-        // 2) 评论有明确语义（情感/生活感悟/吃/天气等）→ 按关键词回应
+        // 1) 先走意图分类引擎（抱抱/亲亲/问句/表白/夸赞/信任/关心/情绪…）
+        var intent = intentReply(c, pt);
+        if (intent) return intent;
+        // 2) 通用关键词兜底
         var hit = matchReply(c);
         if (hit) return hit;
-        // 3) 兜底：轻轻引用原话
-        var snip = c.length > 12 ? c.slice(0, 12) + '…' : c;
+        // 3) 真诚倾听式兜底：不引用原话、不套“我也是这么想的”，只表达“我在认真听”
         return pick([
-            '「' + snip + '」…我也是这么想的',
-            '嗯嗯，你说得对',
-            '「' + snip + '」我听到了 ♡',
-            '和我想的一样呢'
+            '嗯嗯，我在认真听你说 ♡',
+            '和你说话，心情都会变好 ✦',
+            '我在呢，你继续说~',
+            '每一句我都记着呢 ♡'
         ]);
     }
 
@@ -473,6 +560,11 @@
             '.cx-moments-tag{font-size:11px;padding:3px 9px;border-radius:12px;background:rgba(var(--accent-color-rgb,180,140,255),.12);color:var(--accent-color)}' +
             '.cx-moments-imgs{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:10px}' +
             '.cx-moments-imgs img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;cursor:zoom-in}' +
+            '.cx-moments-videos{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}' +
+            '.cx-moments-videos video{width:100%;max-height:420px;border-radius:10px;background:#000;display:block}' +
+            '.cx-author-pick{display:flex;gap:6px;align-items:center}' +
+            '.cx-author-pick button{padding:6px 14px;border:1px solid var(--border-color);border-radius:16px;background:var(--primary-bg);color:var(--text-secondary);font-size:12px;cursor:pointer}' +
+            '.cx-author-pick button.active{background:var(--accent-color);color:#fff;border-color:var(--accent-color)}' +
             '.cx-moments-actions{display:flex;gap:16px;border-top:1px solid var(--border-color);padding-top:10px}' +
             '.cx-moments-act{border:none;background:transparent;color:var(--text-secondary);font-size:12px;cursor:pointer;display:flex;align-items:center;gap:5px;padding:2px 0}' +
             '.cx-moments-act.liked{color:#ff5a8a}' +
@@ -497,13 +589,14 @@
             '.cx-moments-row input[type=text]{flex:1;min-width:90px;padding:8px 10px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:12.5px;font-family:var(--font-family);box-sizing:border-box}' +
             '.cx-moments-previews{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}' +
             '.cx-moments-previews .cx-prev{position:relative}' +
-            '.cx-moments-previews img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}' +
-            '.cx-moments-previews .cx-prev i{position:absolute;top:2px;right:5px;color:#fff;text-shadow:0 1px 3px #000;cursor:pointer;font-size:15px}' +
+            '.cx-moments-previews img,.cx-moments-previews video{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#000}' +
+            '.cx-moments-previews .cx-prev i{position:absolute;top:2px;right:5px;color:#fff;text-shadow:0 1px 3px #000;cursor:pointer;font-size:15px;z-index:2}' +
+            '.cx-prev-vid-tag{position:absolute;bottom:4px;left:5px;color:#fff;font-size:10px;background:rgba(0,0,0,.5);padding:1px 5px;border-radius:6px;pointer-events:none}' +
             '.cx-moments-actions-row{display:flex;gap:8px;justify-content:flex-end;margin-top:4px}' +
             '.cx-moments-btn{padding:9px 18px;border-radius:12px;border:1px solid var(--border-color);background:var(--primary-bg);color:var(--text-primary);font-size:13px;cursor:pointer}' +
             '.cx-moments-btn.primary{border:none;background:var(--accent-color);color:#fff;font-weight:600}' +
             '.cx-lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center;z-index:10000;padding:20px}' +
-            '.cx-lightbox img{max-width:100%;max-height:100%;border-radius:8px}' +
+            '.cx-lightbox img,.cx-lightbox video{max-width:100%;max-height:100%;border-radius:8px}' +
             '@keyframes cxMomFade{from{opacity:0}to{opacity:1}}';
         var style = document.createElement('style');
         style.id = 'cx-moments-style';
@@ -556,6 +649,10 @@
                 ? '<div class="cx-moments-imgs">' + p.images.map(function (src) {
                     return '<img src="' + esc(src) + '" data-cx-lightbox="1" alt="动态图片">';
                 }).join('') + '</div>' : '';
+            var vids = (p.videos && p.videos.length)
+                ? '<div class="cx-moments-videos">' + p.videos.map(function (src) {
+                    return '<video src="' + esc(src) + '" controls playsinline preload="metadata"></video>';
+                }).join('') + '</div>' : '';
             var tags = '';
             if (p.mood) tags += '<span class="cx-moments-tag">☺ ' + esc(p.mood) + '</span>';
             if (p.weather) tags += '<span class="cx-moments-tag">☁ ' + esc(p.weather) + '</span>';
@@ -587,7 +684,7 @@
                 tools +
                 '  </div>' +
                 (p.text ? '<div class="cx-moments-text">' + esc(p.text) + '</div>' : '') +
-                tags + imgs +
+                tags + imgs + vids +
                 '  <div class="cx-moments-actions">' +
                 '    <button class="cx-moments-act ' + (liked ? 'liked' : '') + '" data-act="like">' +
                 '      <i class="fas fa-heart"></i> ' + (liked ? '已赞' : '赞') + (p.likes ? ' ' + p.likes : '') +
@@ -798,10 +895,19 @@
     function openEditor(editPost) {
         var modal = document.getElementById('cx-moments-modal');
         var editingId = editPost ? editPost.id : null;
-        var pending = editPost && editPost.images ? editPost.images.slice() : [];
+        var pendingImgs = editPost && editPost.images ? editPost.images.slice() : [];
+        var pendingVideos = editPost && editPost.videos ? editPost.videos.slice() : [];
+        var chosenAuthor = editPost ? (editPost.author === 'partner' ? 'partner' : 'me') : 'me';
         var wrap = document.createElement('div');
         wrap.className = 'cx-moments-editor';
         wrap.innerHTML = '' +
+            (editPost ? '' :
+            '<div class="cx-moments-row"><label>用谁的身份发布</label>' +
+            '  <div class="cx-author-pick">' +
+            '    <button type="button" data-author="me" class="active">' + esc(nameOf('me')) + '</button>' +
+            '    <button type="button" data-author="partner">' + esc(nameOf('partner')) + '</button>' +
+            '  </div>' +
+            '</div>') +
             '<textarea id="cx-m-text" maxlength="1000" placeholder="此刻想说点什么…"></textarea>' +
             '<div class="cx-moments-row">' +
             '  <label>心情</label><input type="text" id="cx-m-mood" maxlength="12" placeholder="例如：开心 / 平静">' +
@@ -811,9 +917,12 @@
             '  <label style="cursor:pointer;color:var(--accent-color)"><i class="fas fa-image"></i> 添加图片 / 表情包' +
             '    <input type="file" id="cx-m-file" accept="image/*" multiple style="display:none">' +
             '  </label>' +
+            '  <label style="cursor:pointer;color:var(--accent-color)"><i class="fas fa-video"></i> 添加视频' +
+            '    <input type="file" id="cx-m-video" accept="video/*" multiple style="display:none">' +
+            '  </label>' +
             '  <label style="cursor:pointer;color:var(--accent-color)" id="cx-m-emoji-toggle"><i class="fas fa-face-smile"></i> 插入表情</label>' +
-            '  <span style="font-size:11px;color:var(--text-secondary)">图片最多 9 张</span>' +
             '</div>' +
+            '<div style="font-size:11px;color:var(--text-secondary);margin-top:-6px">图片最多 ' + MAX_IMAGES + ' 张（每张≤5MB），视频最多 ' + MAX_VIDEOS + ' 个（每个≤20MB）</div>' +
             '<div class="cx-moments-previews" id="cx-m-previews"></div>' +
             '<div class="cx-moments-actions-row">' +
             '  <button class="cx-moments-btn" id="cx-m-cancel">取消</button>' +
@@ -838,16 +947,34 @@
             wrap.querySelector('#cx-m-weather').value = editPost.weather || '';
         }
 
+        // 身份选择（仅新增时）
+        wrap.querySelectorAll('.cx-author-pick button').forEach(function (b) {
+            b.addEventListener('click', function () {
+                chosenAuthor = b.getAttribute('data-author');
+                wrap.querySelectorAll('.cx-author-pick button').forEach(function (x) {
+                    x.classList.toggle('active', x === b);
+                });
+            });
+        });
+
         var textarea = wrap.querySelector('#cx-m-text');
 
         function refreshPreviews() {
             var host = wrap.querySelector('#cx-m-previews');
-            host.innerHTML = pending.map(function (src, i) {
-                return '<div class="cx-prev"><img src="' + esc(src) + '"><i class="fas fa-times-circle" data-i="' + i + '"></i></div>';
+            var html = pendingImgs.map(function (src, i) {
+                return '<div class="cx-prev"><img src="' + esc(src) + '"><i class="fas fa-times-circle" data-kind="img" data-i="' + i + '"></i></div>';
             }).join('');
+            html += pendingVideos.map(function (src, i) {
+                return '<div class="cx-prev"><video src="' + esc(src) + '" playsinline muted></video>' +
+                    '<span class="cx-prev-vid-tag">▶ 视频</span>' +
+                    '<i class="fas fa-times-circle" data-kind="video" data-i="' + i + '"></i></div>';
+            }).join('');
+            host.innerHTML = html;
             host.querySelectorAll('i[data-i]').forEach(function (ic) {
                 ic.addEventListener('click', function () {
-                    pending.splice(parseInt(ic.getAttribute('data-i'), 10), 1);
+                    var i = parseInt(ic.getAttribute('data-i'), 10);
+                    if (ic.getAttribute('data-kind') === 'video') pendingVideos.splice(i, 1);
+                    else pendingImgs.splice(i, 1);
                     refreshPreviews();
                 });
             });
@@ -857,10 +984,21 @@
         wrap.querySelector('#cx-m-file').addEventListener('change', function (e) {
             var files = Array.prototype.slice.call(e.target.files || []);
             files.forEach(function (f) {
-                if (pending.length >= MAX_IMAGES) return;
+                if (pendingImgs.length >= MAX_IMAGES) return;
                 if (f.size > MAX_IMG_BYTES) { notify('图片过大（>5MB）已跳过', 'warning'); return; }
                 var reader = new FileReader();
-                reader.onload = function (ev) { if (pending.length < MAX_IMAGES) { pending.push(ev.target.result); refreshPreviews(); } };
+                reader.onload = function (ev) { if (pendingImgs.length < MAX_IMAGES) { pendingImgs.push(ev.target.result); refreshPreviews(); } };
+                reader.readAsDataURL(f);
+            });
+            e.target.value = '';
+        });
+        wrap.querySelector('#cx-m-video').addEventListener('change', function (e) {
+            var files = Array.prototype.slice.call(e.target.files || []);
+            files.forEach(function (f) {
+                if (pendingVideos.length >= MAX_VIDEOS) return;
+                if (f.size > MAX_VIDEO_BYTES) { notify('视频过大（>20MB）已跳过', 'warning'); return; }
+                var reader = new FileReader();
+                reader.onload = function (ev) { if (pendingVideos.length < MAX_VIDEOS) { pendingVideos.push(ev.target.result); refreshPreviews(); } };
                 reader.readAsDataURL(f);
             });
             e.target.value = '';
@@ -880,14 +1018,15 @@
             var text = textarea.value.trim();
             var mood = wrap.querySelector('#cx-m-mood').value.trim();
             var weather = wrap.querySelector('#cx-m-weather').value.trim();
-            if (!text && !pending.length) { notify('写点内容或添加图片再发布', 'warning'); return; }
+            if (!text && !pendingImgs.length && !pendingVideos.length) { notify('写点内容或添加图片/视频再发布', 'warning'); return; }
             if (editingId) {
                 var ep = posts.find(function (x) { return x.id === editingId; });
                 if (ep) {
                     ep.text = text;
                     ep.mood = mood;
                     ep.weather = weather;
-                    ep.images = pending.slice();
+                    ep.images = pendingImgs.slice();
+                    ep.videos = pendingVideos.slice();
                     ep.editedAt = Date.now();
                 }
                 save().then(function () {
@@ -898,28 +1037,30 @@
                 return;
             }
             var newId = uid();
+            var author = chosenAuthor;
             posts.push({
-                id: newId, author: 'me', text: text, images: pending.slice(),
+                id: newId, author: author, text: text, images: pendingImgs.slice(), videos: pendingVideos.slice(),
                 mood: mood, weather: weather, likes: 0, liked: false,
                 comments: [], createdAt: Date.now()
             });
             save().then(function () {
                 closeEditor();
-                notify('动态已发布 ✦', 'success');
+                notify(author === 'partner' ? nameOf('partner') + '发布了一条动态 ✦' : '动态已发布 ✦', 'success');
                 rerender();
-                // 梦角自动点赞 + 依据内容自动评论
+                // 自动互动：我发的→梦角点赞+评论；梦角发的→我点赞，不自己评自己
                 setTimeout(function () {
                     var p = posts.find(function (x) { return x.id === newId; });
                     if (!p) return;
-                    if (!p.partnerLiked) {
-                        p.partnerLiked = true;
-                        p.likes = (p.likes || 0) + 1;
+                    if (author === 'me') {
+                        if (!p.partnerLiked) { p.partnerLiked = true; p.likes = (p.likes || 0) + 1; }
+                        p.comments = p.comments || [];
+                        p.comments.push({
+                            id: uid(), author: 'partner',
+                            text: toneText(genPostComment(p)), createdAt: Date.now()
+                        });
+                    } else {
+                        if (!p.myLiked) { p.myLiked = true; p.liked = true; p.likes = (p.likes || 0) + 1; }
                     }
-                    p.comments = p.comments || [];
-                    p.comments.push({
-                        id: uid(), author: 'partner',
-                        text: toneText(genPostComment(p)), createdAt: Date.now()
-                    });
                     save().then(rerender);
                 }, 1600 + Math.random() * 1000);
             });
