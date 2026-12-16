@@ -1679,7 +1679,7 @@
 
     var PRESENCE_KEY = 'cx_notify_last_seen';
     var POLL_MS = 400;
-    var AUTO_MIN = 15, AUTO_MAX = 34;     // 分钟
+    var AUTO_MIN = 10, AUTO_MAX = 24;     // 分钟
     var BOOT_AT = Date.now();
     var seenIds = {};
     var unread = [];
@@ -1977,7 +1977,11 @@
         planAuto();
         if (!appReady()) return;
         var text = pickAutoText(new Date());
-        addPartnerMessage(text);
+        var m = addPartnerMessage(text);
+        if (m) {
+            try { m.__cxShown = true; } catch (e) {}
+            showPop(m, 1);
+        }
     }
 
     /* ---------------- 离开期间补发消息 ---------------- */
@@ -2000,8 +2004,8 @@
         if (!lastSeen || !isOn('auto')) return;
         var now = Date.now();
         var gap = now - lastSeen;
-        if (gap < 30 * 60000) return;
-        var count = gap >= 12 * 3600000 ? 3 : gap >= 4 * 3600000 ? 2 : 1;
+        if (gap < 15 * 60000) return;
+        var count = gap >= 10 * 3600000 ? 4 : gap >= 3 * 3600000 ? 2 : 1;
         waitReady(function () {
             if (!isOn('auto')) return;
             var made = [];
@@ -2037,7 +2041,7 @@
                 seenIds[key] = 1;
                 var ts = m.timestamp ? new Date(m.timestamp).getTime() : 0;
                 var incoming = m.sender !== 'user' && m.sender !== 'system' && m.sender != null;
-                if (incoming && ts >= BOOT_AT - 2000) handleIncoming(m);
+                if (incoming && !m.__cxShown && ts >= BOOT_AT - 2000) handleIncoming(m);
             }
         } catch (e) {}
     }
