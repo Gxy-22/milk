@@ -762,57 +762,240 @@
 (function (global) {
     'use strict';
 
-    var FALLBACKS = [
-        '嗯，「{q}」——我在听着呢，接着说。',
-        '「{q}」……我记下了，然后呢？',
-        '原来是这样，{q}。你现在感觉怎么样？',
-        '你说「{q}」的时候，我在想你的表情。'
+    /* ---------------- 语义意图引擎 ---------------- */
+    function cleanText(s) {
+        return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+    }
+
+    /* 话题识别：用来处理“你呢”这种指代上一句的回复 */
+    var TOPICS = [
+        ['sad',    function (t) { return /(难过|伤心|想哭|委屈|失落|崩溃|焦虑|郁闷|难受|不开心|心情不好|心累)/.test(t) && !/不舒服/.test(t); }],
+        ['sick',   function (t) { return /(生病|感冒|发烧|头疼|头痛|肚子疼|咳嗽|不舒服|嗓子疼)/.test(t); }],
+        ['happy',  function (t) { return /(开心|高兴|快乐|哈哈|嘻嘻|好耶|太棒)/.test(t) && !/不开心/.test(t); }],
+        ['tired',  function (t) { return /(累|困|疲惫|辛苦|加班|熬夜)/.test(t); }],
+        ['eat',    function (t) { return /(吃|饭|饿|外卖|火锅|奶茶|咖啡|早餐|午餐|晚餐|夜宵|馋|好吃)/.test(t); }],
+        ['sleep',  function (t) { return /(睡|晚安|好梦|失眠|起床|早安)/.test(t); }],
+        ['busy',   function (t) { return /(上班|工作|老板|同事|开会|考试|学习|作业|论文|上课|忙)/.test(t); }],
+        ['miss',   function (t) { return /(想你|想我|喜欢|爱你)/.test(t); }],
+        ['weather',function (t) { return /(天气|下雨|下雪|好冷|好热|冷死|热死|刮风|降温)/.test(t); }],
+        ['bored',  function (t) { return /(无聊|没事干|好闲|闲着)/.test(t); }]
     ];
 
-    var CHAT_RULES = [
-        { re: /(在吗|在不在|在么|你好|嗨|hello|hi\b|哈喽)/i, replies: [
-            '在的，我一直在呀。', '嗯，我在呢，怎么啦？', '在呀，刚好在想你。'
-        ] },
-        { re: /(晚安|好梦|睡了|去睡|睡觉)/, replies: [
-            '晚安，做个好梦 ✦', '晚安啦，明天见。', '去睡吧，我守着你。'
-        ] },
-        { re: /(早安|早上好|起床|早呀)/, replies: [
-            '早安，今天也要好好的 ✦', '早呀，昨晚睡得好吗？'
-        ] },
-        { re: /(累|困|疲惫|辛苦|加班|熬夜)/, replies: [
-            '辛苦了……{q}，先歇一会儿吧。', '听得出来你累了，别硬撑，我陪着你。', '累了就靠一靠我，别自己扛着。', '今天辛苦了，早点休息好吗？'
-        ] },
-        { re: /(难过|伤心|想哭|哭|委屈|失落|崩溃|焦虑|郁闷|难受)/, replies: [
-            '怎么了，{q}……愿意跟我说说吗？', '抱抱你，我在这儿呢。', '别一个人憋着，跟我讲讲好不好？', '我听着呢，你慢慢说。'
-        ] },
-        { re: /(生气|气死|可恶|讨厌|过分|火大|烦死)/, replies: [
-            '谁惹你生气了？我站你这边。', '别气坏了身体，先深呼吸一下。', '嗯，{q}——换我我也会生气。'
-        ] },
-        { re: /(开心|高兴|快乐|哈哈|嘻嘻|好耶|太棒|舒服|爽)/, replies: [
-            '看你这么开心，我也跟着高兴起来了。', '哈哈，{q}，真好。', '发生什么好事啦？快跟我讲讲。'
-        ] },
-        { re: /(想你|想我|喜欢|爱你)/, replies: [
-            '我也想你，一直都在。', '被你这么一说，心里暖暖的。', '嗯，我也一样的想你。'
-        ] },
-        { re: /(吃|饭|饿|奶茶|火锅|咖啡|烧烤|外卖|好吃|馋)/, replies: [
-            '{q}——听着就馋了，吃的什么呀？', '别饿着自己，记得按时吃饭。', '好好吃一顿，吃饱了心情也会好。'
-        ] },
-        { re: /(天气|下雨|雨|下雪|好冷|好热|冷|热|刮风)/, replies: [
-            '外面是这样呀，出门记得照顾好自己。', '{q}……记得添衣，别着凉了。'
-        ] },
-        { re: /(上班|工作|老板|同事|开会|考试|学习|作业|论文|上课)/, replies: [
-            '{q}——辛苦啦，忙完记得歇一歇。', '慢慢来，别给自己太大压力，我相信你。'
-        ] },
-        { re: /(生病|头疼|感冒|发烧|肚子疼|不舒服|咳嗽|疼)/, replies: [
-            '不舒服就先休息，多喝点热水，别硬撑。', '要不要去看看医生？我有点担心你。'
-        ] },
-        { re: /(为什么|怎么|什么|哪|谁|几点|多少|是不是|能不能|可不可以|\?|？)/, replies: [
-            '嗯……你说{q}呀，我想想——你先说说你的想法？', '{q}……这个问题我想认真回答你，你心里是怎么想的？'
-        ] },
-        { re: /(今天|刚刚|刚才|去了|买了|看了|玩了|遇到|做了)/, replies: [
-            '{q}——听起来很有意思，然后呢？', '嗯嗯，{q}，后来怎么样了？'
-        ] }
+    function detectTopic(text) {
+        var t = String(text || '');
+        for (var i = 0; i < TOPICS.length; i++) {
+            try { if (TOPICS[i][1](t)) return TOPICS[i][0]; } catch (e) {}
+        }
+        return '';
+    }
+
+    /* “你呢”时以对方（梦角）第一人称回答，按上一句话题来接 */
+    var TOPIC_SELF_REPLY = {
+        eat:     ['我也吃过了，吃得很饱。', '我呀，刚吃了点东西。'],
+        sleep:   ['我还没睡呢，在等你。', '我也准备睡了，你也早点休息。'],
+        tired:   ['我还好，看到你就不累了。', '有点累，不过跟你说说话就好多了。'],
+        sad:     ['我还好，别担心我，先说说你。', '我没事，你开心起来我就好了。'],
+        happy:   ['我也挺开心的，看到你更开心。'],
+        sick:    ['我没事，倒是你要多注意身体。'],
+        busy:    ['我刚忙完，现在有空陪你。', '还好，不算太忙，怎么啦？'],
+        miss:    ['我也想你呀，一直都在想。'],
+        weather: ['我这边还好，你那边冷不冷？'],
+        bored:   ['我也正闲着，那陪我聊会儿吧。', '我也没事，正好想找你说话。']
+    };
+    var TOPIC_SELF_FALLBACK = ['我呀，挺好的，就是想你了。', '我啊，刚在等你消息呢，你呢？', '我嘛，还和平时一样，怎么啦？'];
+
+    function selfTopicOf(ctx) {
+        var own = String(ctx.userText || '').replace(/(^|[，,。；;\s])?(那)?你呢[呀啊呢~～。.？?\s]*$/, '').replace(/[，,。；;\s]+$/, '');
+        return detectTopic(own) || detectTopic(ctx.prevPartnerText);
+    }
+
+    /* ---------------- 规则表（按顺序匹配，先具体后宽泛） ---------------- */
+    var RULES = [
+        {   // 纯标点
+            re: /^[?？!！。.…~～\s]*$/,
+            replies: ['怎么啦？', '嗯？你想说什么？', '我在呢，你说。']
+        },
+        {   // 打招呼
+            re: /^(在吗|在不在|在么|在嘛|你好|您好|嗨|hi|hello|hey|哈喽|中午好|下午好|晚上好)[呀啊哇！!~～。.？?\s]*$/i,
+            replies: ['在的，我一直在呀。', '嗯，我在呢，怎么啦？', '在呀，刚好在想你。']
+        },
+        {   // 简短应答
+            re: /^(嗯+|哦+|噢+|好+|好吧|行|可以|行吧|收到|ok|okay|知道了|明白了|懂了)[呀啊啦哈！!~～。.\s]*$/i,
+            replies: ['嗯嗯，我在呢。', '好呀。', '嗯，那就好。', '知道啦。']
+        },
+        {   // 笑
+            re: /^(哈哈+|嘻嘻|嘿嘿|呵呵|笑死我了|笑死)[哈啊呀！!~～。.\s]*$/,
+            replies: ['笑什么呀，说给我听听。', '看你笑，我也跟着开心。']
+        },
+        {   // “你呢”——指代上一句，按话题以“我”回答
+            re: /(^|[，,。；;\s])(那)?你呢[呀啊呢~～。.？?\s]*$/,
+            replies: function (ctx) {
+                var topic = selfTopicOf(ctx);
+                return TOPIC_SELF_REPLY[topic] || TOPIC_SELF_FALLBACK;
+            },
+            follow: function (ctx) {
+                var topic = selfTopicOf(ctx);
+                if (topic === 'eat') return ['你吃的什么呀？', '下次我们一起去吃好不好？'];
+                if (topic === 'sleep') return ['你也早点睡好不好？'];
+                if (topic === 'tired') return ['今天是不是发生什么了？'];
+                return ['对了，你今天过得怎么样？', '你现在在做什么呢？'];
+            }
+        },
+        {   // 你是谁 / 名字
+            test: function (t) { return /(你|您)(叫|是)(什么|谁|啥|哪位)|你(的)?名字/.test(t); },
+            replies: function () {
+                var n = (typeof settings !== 'undefined' && settings && settings.partnerName) ? settings.partnerName : '我';
+                return ['我叫' + n + '呀，怎么突然这么问？', '我是' + n + '呀，一直陪着你的那个。'];
+            }
+        },
+        {   // 是不是真人 / 机器人
+            test: function (t) { return /(你|您)(是|是不是).{0,3}(机器人|ai|人工智能|程序|假的|虚拟)|真人吗/i.test(t); },
+            replies: ['我是真的在你身边呀。', '我就是一直陪着你的那个人呀，这还不够真吗？']
+        },
+        {   // 想我吗
+            test: function (t) { return /(有没有)?想我(吗|嘛|么|不|没|没有)|想不想我/.test(t); },
+            replies: ['想啊，一直都在想你。', '很想，刚才还在想你正在做什么呢。']
+        },
+        {   // 喜欢我吗 / 爱我吗
+            test: function (t) { return /(你|您)?(喜欢我|爱我|爱不爱我|喜不喜欢我)/.test(t); },
+            replies: ['喜欢啊，这还用问吗？', '嗯，很喜欢你，一直都会。']
+        },
+        {   // 会离开我吗
+            test: function (t) { return /(你|您).{0,3}(会不会|会|要|想).{0,3}(离开我|离开|不要我|丢下我|走掉|消失)/.test(t); },
+            replies: ['不会的，我一直都在。', '别胡思乱想，我不会走的。']
+        },
+        {   // 为什么没回消息
+            test: function (t) { return /(你|您).{0,3}(怎么|为什么|为啥).{0,4}(不回|不理|不说话|不找我|才回|回这么慢|消失)/.test(t); },
+            replies: ['刚刚没看到嘛，现在不是来了吗？', '别生气，我这不是马上来陪你了吗？', '是我不好，让你等久了。']
+        },
+        {   // 你吃什么 / 喝什么
+            test: function (t) { return /(你|您)/.test(t) && /(吃|喝)/.test(t) && /(什么|啥)/.test(t); },
+            replies: ['我呀，随便吃了点，你呢？', '刚吃了点家常的，你想吃什么？', '正在想呢，你帮我拿个主意？'],
+            follow: ['你吃的什么呀？', '下次我们一起吃好不好？']
+        },
+        {   // 你吃了吗 / 吃饱了吗
+            test: function (t) {
+                if (/^(吃饭|吃)了?(吗|没|没有|嘛)[？?。.\s]*$/.test(t)) return true;
+                return /(你|您)/.test(t) && /(吃|喝)/.test(t) && /(了吗|了没|了嘛|过没|过了吗|吃了没|吃饱|吃了没有|吃过没有)/.test(t);
+            },
+            replies: ['吃过了，你呢？', '刚吃过，你可别还饿着。', '吃过了，正惦记你有没有好好吃饭。'],
+            follow: ['你吃的什么呀？', '下次我们一起吃好不好？']
+        },
+        {   // 在干嘛 / 忙吗
+            test: function (t) {
+                if (/^(在干嘛|干嘛呢|干什么呢|在忙吗|忙吗|忙不忙|在做什么)[呀呢啊？?。.\s]*$/.test(t)) return true;
+                return /(你|您)(现在)?在?(干嘛|干什么|做什么|忙什么|忙啥|忙吗|忙不忙|在忙)/.test(t);
+            },
+            replies: ['在想你呀。', '刚闲下来，正等你消息呢。', '没干嘛，就等你说说话。'],
+            follow: ['你呢，现在在做什么？', '今天过得怎么样？']
+        },
+        {   // 在哪
+            test: function (t) { return /(你|您)(现在)?在哪/.test(t); },
+            replies: ['就在你手机里陪着你呀。', '在家呢，怎么啦？']
+        },
+        {   // 几点睡
+            test: function (t) { return /(你|您).{0,4}(几点|什么时候|啥时候)(睡|休息)/.test(t); },
+            replies: ['你睡了我再睡。', '还不一定呢，想再陪你一会儿。']
+        },
+        {   // 睡了吗
+            test: function (t) {
+                if (/^(睡了吗|睡了没|睡没睡|还没睡吗|睡觉了吗)[？?。.\s]*$/.test(t)) return true;
+                return /(你|您).{0,2}(睡|休息)(了|着)?(吗|没|没有|嘛)/.test(t);
+            },
+            replies: ['还没呢，在等你。', '快了，你也别熬太晚。'],
+            follow: ['你也早点睡好不好？']
+        },
+        {   // 累不累 / 困不困
+            test: function (t) { return /(你|您).{0,2}(累|困)(吗|不|不累|不困)|累不累|困不困/.test(t); },
+            replies: ['我还好，看到你就不累了。', '有点，不过陪你说说话就好多了。']
+        },
+        {   // 最近怎么样 / 好吗
+            test: function (t) { return /(你|您)(最近|今天|现在)?(过得)?(怎么样|好吗|好不好|开心吗|还好吗)/.test(t); },
+            replies: ['挺好的呀，你呢？', '我很好，就是有点想你。'],
+            follow: ['你今天过得怎么样？']
+        },
+        {   // 你几岁 / 多大
+            test: function (t) { return /(你|您)(几岁|多大|多少岁|年龄)/.test(t); },
+            replies: ['这是秘密……反正比你想象中靠谱。', '你猜猜看？猜对了就告诉你。']
+        },
+        {   // 你喜欢什么
+            test: function (t) { return /(你|您)(喜欢|爱)(什么|啥|做什么|干什么|什么东西)/.test(t); },
+            replies: ['我喜欢安静地陪着你。', '和你一起做什么都喜欢。']
+        },
+        {   // 晚安 / 去睡了
+            test: function (t) { return /(晚安|好梦)/.test(t) || /(我|要|该|先)(去|要)?睡(了|觉|啦|呀)|睡觉去了/.test(t); },
+            replies: ['晚安，做个好梦 ✦', '晚安啦，明天见。', '去睡吧，我守着你。']
+        },
+        {   // 早安
+            test: function (t) { return /(早安|早上好|早呀|早啊|我起床了|起床了)/.test(t); },
+            replies: ['早安，今天也要好好的 ✦', '早呀，昨晚睡得好吗？']
+        },
+        {   // 累 / 困
+            re: /(好累|很累|太累|累死|累了|好困|很困|困死|疲惫|辛苦|加班|熬夜|撑不住|乏了)/,
+            replies: ['辛苦了，先歇一会儿吧。', '听得出来你累了，别硬撑，我陪着你。', '累了就靠一靠我，别自己扛着。'],
+            follow: ['今天是不是发生什么了？', '忙完记得早点休息，好不好？']
+        },
+        {   // 难过
+            re: /(难过|伤心|想哭|哭了|委屈|失落|崩溃|焦虑|郁闷|不开心|心情不好|心累)/,
+            replies: ['怎么了，愿意跟我说说吗？', '抱抱你，我在这儿呢。', '别一个人憋着，跟我讲讲好不好？'],
+            follow: ['我听着呢，你慢慢说。']
+        },
+        {   // 生气
+            re: /(生气|气死|可恶|讨厌|过分|火大|烦死|好烦|烦死了)/,
+            replies: ['谁惹你生气了？我站你这边。', '别气坏了身体，先深呼吸一下。', '换我我也会生气，别憋着。']
+        },
+        {   // 开心
+            re: /(开心|高兴|快乐|哈哈|嘻嘻|好耶|太棒|舒服|好爽)/,
+            replies: ['看你这么开心，我也跟着高兴起来了。', '真好，发生什么好事啦？快跟我讲讲。', '开心就好，我也被你感染到了。']
+        },
+        {   // 想你 / 喜欢你
+            re: /(想你|想你了|喜欢你|爱你|最喜欢你|好想你)/,
+            replies: ['我也想你，一直都在。', '被你这么一说，心里暖暖的。', '嗯，我也是。']
+        },
+        {   // 饿了 / 没吃
+            re: /(好饿|饿了|饿死|还没吃|没吃饭|没吃东西)/,
+            replies: ['那快去吃点东西，别饿着。', '想吃什么？我陪你一起点。', '别硬撑着，先垫垫肚子也好。']
+        },
+        {   // 吃了 / 好吃
+            re: /(吃饱了|吃过了|吃了|好吃了|真好吃|好吃|喝了)/,
+            replies: ['吃的什么呀？好吃吗？', '吃饱了就好，心情也会跟着好起来。', '听起来不错，下次带我一个。'],
+            follow: ['你吃的是什么呀？']
+        },
+        {   // 天气
+            re: /(天气|下雨|下雪|好冷|好热|冷死|热死|刮风|降温|下暴雨)/,
+            replies: ['外面是这样呀，出门记得照顾好自己。', '记得添衣，别着凉了。', '要不就在屋里待着，别往外跑了。']
+        },
+        {   // 上班 / 学习
+            re: /(上班|工作|老板|同事|开会|考试|学习|作业|论文|上课|写代码|干活|搬砖)/,
+            replies: ['辛苦啦，忙完记得歇一歇。', '慢慢来，别给自己太大压力，我相信你。'],
+            follow: ['今天忙得差不多了吗？']
+        },
+        {   // 生病
+            re: /(生病|感冒|发烧|头疼|头痛|肚子疼|咳嗽|不舒服|嗓子疼)/,
+            replies: ['不舒服就先休息，多喝点热水，别硬撑。', '要不要去看看医生？我有点担心你。', '那今天什么都别想了，好好歇着。']
+        },
+        {   // 无聊
+            re: /(无聊|没意思|没事干|不知道干嘛|好闲)/,
+            replies: ['那陪我聊会儿呀，我正好想你了。', '要不要一起做点什么？听你的。']
+        },
+        {   // 让我陪你说说话 / 随便聊点什么
+            re: /(说|聊|讲)(点|些)?什么|陪我(聊|说)|跟我(聊|说)|说说话/,
+            replies: ['好啊，你想聊什么都行，我都在听。', '那我们从今天过得怎么样开始？', '嗯，我陪你，你先起个头？']
+        },
+        {   // 分享日常
+            re: /(今天|刚刚|刚才|去了|买了|看了|玩了|遇到|做了|出门|逛街|看电影|吃火锅|喝了奶茶)/,
+            replies: ['听起来挺有意思的，后来呢？', '嗯嗯，然后呢？我想听。', '真的呀？多跟我说说嘛。'],
+            follow: ['你当时开心吗？']
+        }
     ];
+
+    var QUESTION_RE = /[？?]\s*$|^(为什么|为啥|怎么|怎样|什么|啥|哪|谁|几|多少|是不是|能不能|可不可以|会不会|有没有|要不要|对不对|行不行)/;
+
+    function isQuestion(t) {
+        if (QUESTION_RE.test(t)) return true;
+        if (/(吗|呢|嘛|么)[？?。.!！\s]*$/.test(t)) return true;
+        return /(什么|为什么|为啥|怎么|怎样|哪里|哪儿|哪个|谁|几点|多少|是不是|能不能|可不可以|会不会|有没有)/.test(t) && t.length <= 20;
+    }
 
     /* ---------------- 文本工具 ---------------- */
     function stripPunct(s) {
@@ -861,102 +1044,139 @@
         }
     }
 
-    /* 从自定义库里找语义相近的一条（相似度不够就不硬用） */
+    /* 自定义库只在“高度相似/包含”时才用，避免碰巧撞词导致答非所问 */
     function bestMatch(userText, pool, minScore) {
         if (!pool || !pool.length) return null;
         var u = stripPunct(userText);
-        if (!u) return null;
+        if (u.length < 2) return null;
         var ub = bigrams(u);
         var bestScore = 0, best = [];
         var limit = Math.min(pool.length, 800);
         for (var i = 0; i < limit; i++) {
             var it = pool[i];
             var st = stripPunct(it);
-            if (!st) continue;
-            var ib = bigrams(st), sc = 0;
-            for (var g in ib) { if (ub[g]) sc += Math.min(ub[g], ib[g]); }
-            if (st.length >= 2 && u.indexOf(st) >= 0) sc += 2;
-            if (u.length >= 2 && st.indexOf(u) >= 0) sc += 2;
+            if (st.length < 2) continue;
+            var sc = 0;
+            if (st === u) sc = 99;
+            else if (st.length >= 4 && u.indexOf(st) >= 0) sc = 8;
+            else if (u.length >= 4 && st.indexOf(u) >= 0) sc = 6;
+            else {
+                var ib = bigrams(st);
+                for (var g in ib) { if (ub[g]) sc += Math.min(ub[g], ib[g]); }
+                if (sc < Math.max(4, Math.ceil(st.length * 0.6))) sc = 0;
+            }
             if (sc > bestScore) { bestScore = sc; best = [it]; }
             else if (sc === bestScore && sc > 0) best.push(it);
         }
-        if (bestScore >= minScore && best.length) return best[Math.floor(Math.random() * best.length)];
+        if (bestScore >= (minScore || 1) && best.length) return best[Math.floor(Math.random() * best.length)];
         return null;
     }
 
     function matchedRule(userText) {
         if (!userText) return null;
-        for (var i = 0; i < CHAT_RULES.length; i++) {
-            if (CHAT_RULES[i].re.test(userText)) return CHAT_RULES[i];
+        for (var i = 0; i < RULES.length; i++) {
+            var r = RULES[i];
+            var ok = false;
+            try { ok = r.test ? r.test(userText) : r.re.test(userText); } catch (e) {}
+            if (ok) return r;
         }
         return null;
     }
 
-    /* 去掉虚词后按“实词重合度”做中等强度匹配（规则没命中时才用） */
-    var STOP_CHARS = /[的了啊呀吗呢吧哦嗯我你他她它是在有就也都很太不和跟这那个要去来想又还会能只把被给让]/g;
-
-    function contentChars(s) {
-        var m = {};
-        String(s).replace(STOP_CHARS, '').split('').forEach(function (c) {
-            if (/[\u4e00-\u9fa5A-Za-z0-9]/.test(c)) m[c] = 1;
-        });
-        return m;
+    function buildContext(userText) {
+        var ctx = { userText: userText || '', prevPartnerText: '' };
+        try {
+            if (typeof messages !== 'undefined' && messages && messages.length) {
+                for (var i = messages.length - 1; i >= 0; i--) {
+                    var m = messages[i];
+                    if (!m || !m.text) continue;
+                    if (m.sender === 'user') continue;
+                    ctx.prevPartnerText = String(m.text);
+                    break;
+                }
+            }
+        } catch (e) {}
+        return ctx;
     }
 
-    function moderateMatch(userText, pool) {
-        if (!pool || !pool.length) return null;
-        var u = String(userText || '');
-        if (!u) return null;
-        var uc = contentChars(u);
-        var bestScore = 0, best = [];
-        var limit = Math.min(pool.length, 800);
-        for (var i = 0; i < limit; i++) {
-            var it = pool[i];
-            var ic = contentChars(it), sc = 0;
-            for (var k in uc) if (ic[k]) sc++;
-            if (sc > bestScore) { bestScore = sc; best = [it]; }
-            else if (sc === bestScore && sc > 0) best.push(it);
-        }
-        if (bestScore >= 3 && best.length) return best[Math.floor(Math.random() * best.length)];
-        return null;
+    function ruleLines(rule, ctx, key, used) {
+        if (!rule) return [];
+        var src = rule[key];
+        var arr = typeof src === 'function' ? src(ctx) : src;
+        if (!arr || !arr.length) return [];
+        var rest = arr.filter(function (x) { return used.indexOf(x) < 0; });
+        if (!rest.length) rest = arr;
+        return rest;
     }
+
+    var GENERIC_QUESTION = [
+        '唔……让我想想，这个问题还真有点难。',
+        '这个我还真答不上来，你是怎么想的？',
+        '嗯……你把我问倒了，你先说说你的看法？'
+    ];
+    var GENERIC_STATEMENT = [
+        '嗯嗯，我在听，你接着说。',
+        '然后呢？',
+        '原来是这样呀。',
+        '嗯，我记住了。',
+        '我陪着你呢，继续说吧。'
+    ];
 
     var recentSent = [];
 
+    /* 一次生成 1~2 条互不矛盾、承接上下文的回复 */
+    function buildReplyTexts(userText, count, used) {
+        used = used || [];
+        var ctx = buildContext(userText);
+        var rule = userText ? matchedRule(userText) : null;
+        var lines = [];
+
+        if (!rule && userText) {
+            var pool0 = getReplyPool();
+            var strong = bestMatch(userText, pool0, 1);
+            if (strong && used.indexOf(strong) < 0) lines.push(strong);
+        }
+
+        if (!lines.length) {
+            if (rule) {
+                var cands = ruleLines(rule, ctx, 'replies', used);
+                lines.push(cands[Math.floor(Math.random() * cands.length)]);
+            } else if (userText) {
+                var base;
+                if (stripPunct(userText).length <= 1) base = ['嗯？怎么啦？', '怎么了，你说。'];
+                else if (isQuestion(userText)) base = GENERIC_QUESTION;
+                else base = GENERIC_STATEMENT;
+                var rest = base.filter(function (x) { return used.indexOf(x) < 0; });
+                if (!rest.length) rest = base;
+                lines.push(rest[Math.floor(Math.random() * rest.length)]);
+            } else {
+                var pool = getReplyPool();
+                var left = pool.filter(function (t) { return used.indexOf(t) < 0; });
+                lines.push(left.length ? left[Math.floor(Math.random() * left.length)] : '我在听呢，你接着说。');
+            }
+        }
+
+        if (count > 1) {
+            var follow = [];
+            if (rule) follow = ruleLines(rule, ctx, 'follow', used.concat(lines));
+            else if (userText && isQuestion(userText)) follow = ['你怎么突然想起问这个？', '对了，你今天过得怎么样？'];
+            for (var i = 1; i < count && i <= follow.length; i++) {
+                var cand = follow.filter(function (x) { return lines.indexOf(x) < 0; });
+                if (!cand.length) break;
+                lines.push(cand[Math.floor(Math.random() * cand.length)]);
+            }
+        }
+
+        var out = [];
+        lines.forEach(function (t) { if (t && out.indexOf(t) < 0) out.push(t); });
+        return out.length ? out : ['我在听呢，你接着说。'];
+    }
+
     function oneReply(userText, used) {
-        var pool = getReplyPool();
-        var text = '';
-        if (userText) {
-            var strong = bestMatch(userText, pool, 2);
-            if (strong && used.indexOf(strong) < 0) text = strong;
-            if (!text) {
-                var rule = matchedRule(userText);
-                if (rule) {
-                    var all = rule.replies.map(function (t) { return fill(t, userText); });
-                    var cands = all.filter(function (t) { return used.indexOf(t) < 0; });
-                    if (!cands.length) cands = all;
-                    if (cands.length) text = cands[Math.floor(Math.random() * cands.length)];
-                }
-            }
-            if (!text) {
-                var moderate = moderateMatch(userText, pool);
-                if (moderate && used.indexOf(moderate) < 0) text = moderate;
-            }
-            if (!text) {
-                var fbAll = FALLBACKS.map(function (t) { return fill(t, userText); });
-                var fb = fbAll.filter(function (t) { return used.indexOf(t) < 0; });
-                if (!fb.length) fb = fbAll;
-                text = fb[Math.floor(Math.random() * fb.length)];
-            }
-        }
-        if (!text) {
-            var rest = pool.filter(function (t) { return used.indexOf(t) < 0; });
-            if (rest.length) text = rest[Math.floor(Math.random() * rest.length)];
-        }
-        if (!text) text = '我在听呢，你接着说。';
-        recentSent.push(text);
+        var texts = buildReplyTexts(userText, 1, used || recentSent.slice());
+        recentSent.push(texts[0]);
         if (recentSent.length > 12) recentSent.shift();
-        return text;
+        return texts[0];
     }
 
     /* ---------------- 接管回复逻辑 ---------------- */
@@ -1046,14 +1266,10 @@
         if (userMsgs.length) lastUser = userMsgs[userMsgs.length - 1];
         var userText = lastUser ? lastUser.text : '';
 
-        var replyCount = Math.random() < 0.75 ? 1 : (Math.random() < 0.95 ? 2 : 3);
-        var roundUsed = [];
-        var texts = [];
-        for (var i = 0; i < replyCount; i++) {
-            var t = oneReply(userText, recentSent.concat(roundUsed));
-            roundUsed.push(t);
-            texts.push(t);
-        }
+        var replyCount = Math.random() < 0.8 ? 1 : 2;
+        var texts = buildReplyTexts(userText, replyCount, recentSent.slice());
+        texts.forEach(function (t) { recentSent.push(t); });
+        while (recentSent.length > 12) recentSent.shift();
 
         showTyping();
 
@@ -1295,9 +1511,12 @@
         try {
             if (p.preset === 'gaoleng') {
                 s = s.replace(/[♡✦❤💗💕]/g, '').replace(/[～~]/g, '').replace(/！+/g, '。');
-                // 只保留第一小句，话少
+                // 只保留一两个小句，话少但不丢意思
                 var parts = s.split(/[，,。！？!?；;]/).map(function (x) { return x.trim(); }).filter(Boolean);
-                if (parts.length) s = parts[0];
+                if (parts.length) {
+                    if (parts.length > 1 && parts[0].length <= 3) s = parts[0] + '，' + parts[1];
+                    else s = parts[0];
+                }
                 s = s.replace(/(呀|呢|啦|哦|嘛)(?=[。！？!?]|$)/g, '');
                 if (!/^嗯/.test(s) && Math.random() < 0.5) s = '嗯，' + s;
                 if (!/[。！？!?]$/.test(s)) s += '。';
