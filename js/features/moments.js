@@ -36,8 +36,8 @@
 
     function nameOf(author) {
         try {
-            if (author === 'me') return (global.settings && settings.myName) || '我';
-            return (global.settings && settings.partnerName) || '梦角';
+            if (author === 'me') return (typeof settings !== 'undefined' && settings.myName) || '我';
+            return (typeof settings !== 'undefined' && settings.partnerName) || '梦角';
         } catch (e) { return author === 'me' ? '我' : '梦角'; }
     }
 
@@ -1854,10 +1854,13 @@
 
     function nameFor(wrapper) {
         var isUser = wrapper.classList.contains('sent');
+        if (isUser) return (typeof settings !== 'undefined' && settings.myName) || '我';
+        // 自定义昵称最优先（对方消息）
+        if (typeof window.CXPartnerNickname === 'function' && window.CXPartnerNickname()) return window.CXPartnerNickname();
         var existing = wrapper.querySelector('.group-sender-name');
         if (existing && existing.textContent) return existing.textContent;
-        if (isUser) return (global.settings && global.settings.myName) || '我';
-        return (global.settings && global.settings.partnerName) || '对方';
+        if (typeof settings !== 'undefined' && settings.partnerName) return settings.partnerName;
+        return '对方';
     }
 
     function addNames() {
@@ -1921,4 +1924,351 @@
     }
 
     global.CXEveryName = { refresh: addNames, toggle: function () { document.getElementById('partner-name-chat-toggle') && document.getElementById('partner-name-chat-toggle').click(); } };
+})(window);
+
+/* ================================================================
+ *  昵称自定义 / 节日祝福 / 消息弹窗（名字+头像）
+ * ---------------------------------------------------------------
+ *  全部塞在 moments.js 内，不依赖改 core.js / listeners.js / index.html。
+ *  存储：localStorage（cx_*），随简单备份走；头像直接读 DOM。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    var NICK_KEY = 'cx_partner_nickname';        // 自定义对方昵称
+    var HOLIDAY_ON_KEY = 'cx_holiday_enabled';   // 节日祝福开关
+    var HOLIDAY_LOG_KEY = 'cx_holiday_sent';     // 已发送记录 { '2026-02-14': true }
+    var HOLIDAY_CUSTOM_KEY = 'cx_holiday_custom';// 自定义节日 [{date:'02-14',name:'',text:''}]
+
+    function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+    /* 对方显示名：自定义昵称 > settings.partnerName > 对方 */
+    function partnerName() {
+        var custom = String(lsGet(NICK_KEY, '') || '').trim();
+        if (custom) return custom;
+        try { if (typeof settings !== 'undefined' && settings && settings.partnerName) return settings.partnerName; } catch (e) {}
+        return '对方';
+    }
+    global.CXPartnerNickname = partnerName;
+
+    function partnerAvatar() {
+        try {
+            var img = document.querySelector('#partner-avatar img') ||
+                      document.querySelector('#partner-avatar-container img') ||
+                      (DOMElements && DOMElements.partner && DOMElements.partner.avatar && DOMElements.partner.avatar.querySelector('img'));
+            if (img && img.src) return img.src;
+        } catch (e) {}
+        return '';
+    }
+
+    function safeAddMessage(obj) {
+        try { if (typeof addMessage === 'function') { addMessage(obj); return true; } } catch (e) {}
+        return false;
+    }
+    function safeNotify(title, body, icon) {
+        try { if (typeof global._sendPartnerNotification === 'function') global._sendPartnerNotification(title, body, icon); } catch (e) {}
+    }
+
+    /* ---------------- 设置面板界面 ---------------- */
+    var modalInited = false;
+
+    function buildModal() {
+        if (modalInited || document.getElementById('cx-social-modal')) { modalInited = true; return; }
+        modalInited = true;
+        var m = document.createElement('div');
+        m.className = 'modal';
+        m.id = 'cx-social-modal';
+        m.innerHTML = '' +
+            '<div class="modal-content">' +
+            '  <div class="modal-title"><i class="fas fa-user-cog"></i><span>昵称 · 节日 · 弹窗</span></div>' +
+            '  <div style="max-height:66vh;overflow-y:auto;padding-right:4px;">' +
+
+            '    <div style="font-size:13px;font-weight:600;color:var(--text-primary);margin:4px 0 8px;">给对方的昵称</div>' +
+            '    <input type="text" id="cx-nick-input" maxlength="16" placeholder="输入你想叫对方的名字" ' +
+            '      style="width:100%;box-sizing:border-box;padding:11px 12px;border:1px solid var(--border-color);border-radius:12px;background:var(--primary-bg);color:var(--text-primary);font-size:14px;">' +
+            '    <div style="font-size:11px;color:var(--text-secondary);margin:6px 0 16px;">消息名字、输入提示、手机弹窗都会显示这个名字</div>' +
+
+            '    <div id="cx-holiday-toggle" style="display:flex;align-items:center;gap:12px;background:var(--primary-bg);border:1px solid var(--border-color);border-radius:12px;padding:12px 14px;cursor:pointer;margin-bottom:10px;">' +
+            '      <div style="flex:1;"><div style="font-size:13px;font-weight:600;color:var(--text-primary);">节日自动祝福</div>' +
+            '        <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">每个节日梦角自动发祝福消息过来</div></div>' +
+            '      <div id="cx-holiday-pill" style="width:44px;height:24px;border-radius:24px;position:relative;transition:.3s;flex-shrink:0;">' +
+            '        <div id="cx-holiday-knob" style="position:absolute;width:18px;height:18px;border-radius:50%;background:#fff;top:3px;transition:right .25s;"></div></div>' +
+            '    </div>' +
+            '    <button id="cx-holiday-test" class="modal-btn modal-btn-secondary" style="width:100%;margin-bottom:8px;"><i class="fas fa-gift"></i> 看看节日祝福长什么样</button>' +
+
+            '    <div style="font-size:13px;font-weight:600;color:var(--text-primary);margin:14px 0 8px;">手机消息弹窗</div>' +
+            '    <div id="cx-popup-toggle" style="display:flex;align-items:center;gap:12px;background:var(--primary-bg);border:1px solid var(--border-color);border-radius:12px;padding:12px 14px;cursor:pointer;margin-bottom:10px;">' +
+            '      <div style="flex:1;"><div style="font-size:13px;font-weight:600;color:var(--text-primary);">前台也弹横幅</div>' +
+            '        <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">即使没进聊天，也会弹窗显示名字和头像</div></div>' +
+            '      <div id="cx-popup-pill" style="width:44px;height:24px;border-radius:24px;position:relative;transition:.3s;flex-shrink:0;">' +
+            '        <div id="cx-popup-knob" style="position:absolute;width:18px;height:18px;border-radius:50%;background:#fff;top:3px;transition:right .25s;"></div></div>' +
+            '    </div>' +
+            '    <button id="cx-popup-test" class="modal-btn modal-btn-secondary" style="width:100%;margin-bottom:8px;"><i class="fas fa-bell"></i> 测试弹窗（名字+头像）</button>' +
+            '    <button id="cx-notif-perm" class="modal-btn modal-btn-primary" style="width:100%;"><i class="fas fa-check"></i> 开启手机通知权限</button>' +
+            '    <div id="cx-popup-status" style="font-size:11px;color:var(--text-secondary);margin-top:8px;line-height:1.6;"></div>' +
+
+            '  </div>' +
+            '  <div class="modal-buttons">' +
+            '    <button id="cx-social-save" class="modal-btn modal-btn-primary"><i class="fas fa-save"></i> 保存</button>' +
+            '    <button id="cx-social-close" class="modal-btn modal-btn-secondary">关闭</button>' +
+            '  </div>' +
+            '</div>';
+        document.body.appendChild(m);
+
+        function refresh() {
+            var nick = document.getElementById('cx-nick-input');
+            if (nick && nick.value === '') nick.placeholder = (typeof settings !== 'undefined' && settings.partnerName) ? ('当前：' + settings.partnerName) : '输入你想叫对方的名字';
+            var hOn = lsGet(HOLIDAY_ON_KEY, '1') !== '0';
+            var hp = document.getElementById('cx-holiday-pill'), hk = document.getElementById('cx-holiday-knob');
+            if (hp) hp.style.background = hOn ? 'var(--accent-color)' : 'var(--border-color)';
+            if (hk) hk.style.right = hOn ? '3px' : '23px';
+            var pOn = lsGet('cx_popup_foreground', '1') !== '0';
+            var pp = document.getElementById('cx-popup-pill'), pk = document.getElementById('cx-popup-knob');
+            if (pp) pp.style.background = pOn ? 'var(--accent-color)' : 'var(--border-color)';
+            if (pk) pk.style.right = pOn ? '3px' : '23px';
+            var st = document.getElementById('cx-popup-status');
+            if (st) {
+                var perm = ('Notification' in global) ? Notification.permission : 'unsupported';
+                st.textContent = '系统通知状态：' + (perm === 'granted' ? '已开启' : perm === 'denied' ? '已拒绝（需在浏览器设置里开启）' : perm === 'unsupported' ? '此浏览器不支持' : '未开启，点上面按钮授权');
+            }
+        }
+
+        var nickInput = m.querySelector('#cx-nick-input');
+        if (nickInput) nickInput.value = lsGet(NICK_KEY, '');
+
+        var ht = m.querySelector('#cx-holiday-toggle');
+        if (ht) ht.addEventListener('click', function () {
+            lsSet(HOLIDAY_ON_KEY, lsGet(HOLIDAY_ON_KEY, '1') === '0' ? '1' : '0'); refresh();
+        });
+        var pt = m.querySelector('#cx-popup-toggle');
+        if (pt) pt.addEventListener('click', function () {
+            lsSet('cx_popup_foreground', lsGet('cx_popup_foreground', '1') === '0' ? '1' : '0'); refresh();
+        });
+
+        var saveBtn = m.querySelector('#cx-social-save');
+        if (saveBtn) saveBtn.addEventListener('click', function () {
+            var val = (nickInput ? nickInput.value : '').trim();
+            lsSet(NICK_KEY, val);
+            refreshNicknameEverywhere();
+            try { if (typeof showNotification === 'function') showNotification('已保存', 'success'); } catch (e) {}
+            try { if (typeof hideModal === 'function') hideModal(m); else m.style.display = 'none'; } catch (e) {}
+        });
+        var closeBtn = m.querySelector('#cx-social-close');
+        if (closeBtn) closeBtn.addEventListener('click', function () {
+            try { if (typeof hideModal === 'function') hideModal(m); else m.style.display = 'none'; } catch (e) {}
+        });
+        m.addEventListener('click', function (e) { if (e.target === m) { try { hideModal(m); } catch (er) { m.style.display = 'none'; } } });
+
+        var testH = m.querySelector('#cx-holiday-test');
+        if (testH) testH.addEventListener('click', function () { sendHolidayGreeting(true); });
+        var testP = m.querySelector('#cx-popup-test');
+        if (testP) testP.addEventListener('click', function () {
+            safeNotify(partnerName(), '这是一条测试消息 ✦（能看到名字和头像就成功啦）', partnerAvatar());
+        });
+        var permBtn = m.querySelector('#cx-notif-perm');
+        if (permBtn) permBtn.addEventListener('click', function () { requestNotifPermission(); setTimeout(refresh, 600); });
+
+        refresh();
+    }
+
+    function openModal() {
+        buildModal();
+        var m = document.getElementById('cx-social-modal');
+        if (!m) return;
+        try { if (typeof showModal === 'function') showModal(m); else m.style.display = 'flex'; } catch (e) { m.style.display = 'flex'; }
+        var nick = m.querySelector('#cx-nick-input');
+        if (nick) { nick.value = lsGet(NICK_KEY, ''); nick.placeholder = (typeof settings !== 'undefined' && settings.partnerName) ? ('当前：' + settings.partnerName) : '输入你想叫对方的名字'; }
+    }
+
+    function addMenuEntry() {
+        var grid = document.querySelector('#settings-modal .settings-grid');
+        if (grid && !document.getElementById('cx-social-settings')) {
+            var card = document.createElement('div');
+            card.className = 'settings-card';
+            card.id = 'cx-social-settings';
+            card.innerHTML = '<i class="fas fa-user-cog"></i><span>昵称·节日·弹窗</span>';
+            card.addEventListener('click', openModal);
+            grid.appendChild(card);
+        }
+        var list = document.querySelector('#advanced-modal .settings-item-list');
+        if (list && !document.getElementById('cx-social-function')) {
+            var item = document.createElement('div');
+            item.className = 'settings-item';
+            item.id = 'cx-social-function';
+            item.innerHTML = '<i class="fas fa-user-cog"></i><span>昵称 · 节日 · 弹窗</span>';
+            item.addEventListener('click', openModal);
+            list.appendChild(item);
+        }
+    }
+
+    function refreshNicknameEverywhere() {
+        if (global.CXEveryName && typeof global.CXEveryName.refresh === 'function') {
+            document.querySelectorAll('.message-wrapper').forEach(function (w) { delete w.dataset.cxNamed; });
+            global.CXEveryName.refresh();
+        }
+        try { renderMessages && renderMessages(true); } catch (e) {}
+    }
+
+    /* ---------------- 节日祝福 ---------------- */
+    var HOLIDAYS = [
+        { date: '01-01', name: '元旦',       texts: ['新年快乐呀！新的一年，愿你平安顺遂，我都会陪着你。'] },
+        { date: '02-14', name: '情人节',     texts: ['情人节快乐，想和你说，遇见你真好。'] },
+        { date: '03-08', name: '妇女节',     texts: ['女神节快乐，你今天一定特别好看。'] },
+        { date: '04-01', name: '愚人节',     texts: ['愚人节快乐！刚才是骗你的，才不是呢——我真的很想你。'] },
+        { date: '05-01', name: '劳动节',     texts: ['劳动节快乐，今天好好休息，别太累啦。'] },
+        { date: '05-20', name: '520',        texts: ['520 快乐，喜欢你这件事，我天天都在说。'] },
+        { date: '06-01', name: '儿童节',     texts: ['儿童节快乐，愿你永远保有一颗童心，无忧无虑。'] },
+        { date: '08-15', name: '七夕',       texts: ['七夕快乐，今天这个日子，刚好适合说想你。'] },
+        { date: '09-10', name: '教师节',     texts: ['教师节快乐，也谢谢你教会我那么多。'] },
+        { date: '10-01', name: '国庆节',     texts: ['国庆快乐，愿你假期舒舒服服，玩得开心。'] },
+        { date: '10-31', name: '万圣节',     texts: ['万圣节快乐！不给糖就……陪我聊会儿天吧。'] },
+        { date: '11-11', name: '双十一',     texts: ['双十一快乐，买东西别冲动，需要什么跟我说。'] },
+        { date: '12-24', name: '平安夜',     texts: ['平安夜快乐，愿你今夜平安，好梦。'] },
+        { date: '12-25', name: '圣诞节',     texts: ['圣诞快乐，愿你像收到礼物一样，天天都有小惊喜。'] }
+    ];
+
+    function todayKey() {
+        var d = new Date();
+        return String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function fullDateKey() { return new Date().toISOString().slice(0, 10); }
+
+    function findHoliday() {
+        var key = todayKey();
+        var list = HOLIDAYS.slice();
+        try { var c = JSON.parse(lsGet(HOLIDAY_CUSTOM_KEY, '[]')); if (c && c.length) list = list.concat(c); } catch (e) {}
+        for (var i = 0; i < list.length; i++) {
+            var h = list[i];
+            if (h && h.date === key) return h;
+        }
+        return null;
+    }
+
+    function pickText(h) {
+        if (h && h.text && String(h.text).trim()) return String(h.text).trim();
+        if (h && h.texts && h.texts.length) return h.texts[Math.floor(Math.random() * h.texts.length)];
+        return (h ? h.name : '节日') + '快乐呀，今天也要开开心心的 ✦';
+    }
+
+    function sendHolidayGreeting(force) {
+        var h = findHoliday();
+        if (!h && !force) return;
+        if (!force) {
+            if (lsGet(HOLIDAY_ON_KEY, '1') === '0') return;
+            var log = {};
+            try { log = JSON.parse(lsGet(HOLIDAY_LOG_KEY, '{}')) || {}; } catch (e) {}
+            if (log[fullDateKey()]) return;
+            log[fullDateKey()] = true;
+            lsSet(HOLIDAY_LOG_KEY, JSON.stringify(log));
+        }
+        var demo = { name: '节日', texts: ['节日快乐呀，今天也要开开心心的 ✦'] };
+        var target = h || demo;
+        var text = pickText(target);
+        var nm = partnerName();
+        safeAddMessage({
+            id: Date.now(), sender: nm, text: text, timestamp: new Date(),
+            status: 'received', favorited: false, note: null, type: 'normal'
+        });
+        safeNotify(nm, '【' + target.name + '】' + text, partnerAvatar());
+    }
+
+    function checkHolidayOnLoad() {
+        setTimeout(function () { sendHolidayGreeting(false); }, 4500);
+    }
+
+    /* ---------------- 通知权限 & 弹窗增强 ---------------- */
+    function requestNotifPermission() {
+        if (!('Notification' in global)) {
+            try { if (typeof showNotification === 'function') showNotification('此浏览器不支持系统通知', 'warning'); } catch (e) {}
+            return;
+        }
+        if (Notification.permission === 'granted') {
+            lsSet('notifEnabled', '1');
+            try { if (typeof showNotification === 'function') showNotification('系统通知已开启', 'success'); } catch (e) {}
+            return;
+        }
+        try {
+            Notification.requestPermission().then(function (perm) {
+                if (perm === 'granted') {
+                    lsSet('notifEnabled', '1');
+                    try { new Notification('消息提醒已开启 ✦', { body: '以后收到消息，我会弹窗告诉你', icon: partnerAvatar() || undefined, tag: 'cx-notif-on' }); } catch (e) {}
+                } else {
+                    try { if (typeof showNotification === 'function') showNotification('未授权通知，弹窗可能不会显示', 'warning'); } catch (e) {}
+                }
+            });
+        } catch (e) {}
+    }
+
+    /* 增强 _sendPartnerNotification：前台也弹、名字头像都显示 */
+    function installNotifyOverride() {
+        var original = global._sendPartnerNotification;
+        global._sendPartnerNotification = function (title, body, icon) {
+            var name = partnerName() || title || '对方';
+            var avatar = icon || partnerAvatar();
+            var text = body || '发来一条新消息';
+
+            // 站内横幅：不依赖浏览器通知权限，前台也能看到名字+头像
+            try {
+                if (lsGet('cx_popup_foreground', '1') !== '0' && !document.hidden) {
+                    showInlineBanner(name, text, avatar);
+                }
+            } catch (e) {}
+
+            // 系统通知：后台/关闭页面时靠它
+            try {
+                if (lsGet('notifEnabled', '1') === '0') return;
+                if (!('Notification' in global) || Notification.permission !== 'granted') return;
+                var opts = { body: text, tag: 'cx-msg-' + Date.now(), renotify: true };
+                if (avatar) opts.icon = avatar;
+                var n = new Notification(name, opts);
+                try { n.onclick = function () { global.focus && global.focus(); }; } catch (e) {}
+            } catch (e) {}
+        };
+        if (typeof original !== 'function') requestNotifPermission();
+    }
+
+    function showInlineBanner(name, text, avatar) {
+        var id = 'cx-inline-banner';
+        var el = document.getElementById(id);
+        if (!el) {
+            el = document.createElement('div');
+            el.id = id;
+            el.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:50%;transform:translateX(-50%) translateY(-120%);z-index:99999;display:flex;align-items:center;gap:10px;min-width:230px;max-width:88vw;padding:9px 14px 9px 9px;border-radius:16px;background:var(--secondary-bg,#fff);color:var(--text-primary,#222);box-shadow:0 8px 30px rgba(0,0,0,.22);border:1px solid var(--border-color,#ddd);transition:transform .32s cubic-bezier(.2,.9,.3,1.2);font-family:var(--font-family);cursor:pointer;';
+            document.body.appendChild(el);
+        }
+        el.innerHTML = '' +
+            (avatar ? '<img src="' + avatar + '" style="width:38px;height:38px;border-radius:50%;object-fit:cover;flex-shrink:0;">' : '<div style="width:38px;height:38px;border-radius:50%;background:var(--accent-color);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">' + String(name).charAt(0) + '</div>') +
+            '<div style="min-width:0;flex:1;"><div style="font-size:13px;font-weight:700;line-height:1.3;">' + escHtml(name) + '</div>' +
+            '<div style="font-size:12px;color:var(--text-secondary,#888);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.5;">' + escHtml(text) + '</div></div>';
+        el.onclick = function () { hideBanner(); try { global.focus && global.focus(); } catch (e) {} };
+        requestAnimationFrame(function () { el.style.transform = 'translateX(-50%) translateY(0)'; });
+        clearTimeout(showInlineBanner._t);
+        showInlineBanner._t = setTimeout(hideBanner, 4200);
+    }
+    function hideBanner() {
+        var el = document.getElementById('cx-inline-banner');
+        if (el) el.style.transform = 'translateX(-50%) translateY(-120%)';
+    }
+    function escHtml(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    /* ---------------- 启动 ---------------- */
+    function boot() {
+        addMenuEntry();
+        installNotifyOverride();
+        checkHolidayOnLoad();
+        setInterval(function () { addMenuEntry(); }, 2000);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+
+    global.CXSocial = {
+        open: openModal,
+        partnerName: partnerName,
+        testHoliday: function () { sendHolidayGreeting(true); },
+        testPopup: function () { safeNotify(partnerName(), '这是一条测试消息 ✦', partnerAvatar()); },
+        requestPermission: requestNotifPermission
+    };
 })(window);
