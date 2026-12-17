@@ -379,6 +379,10 @@ function applyGlobalThemeCss(cssCode) {
 async function exportAllData() {
     try {
         if (typeof ChatBackup !== 'undefined' && ChatBackup.buildBackupPayload && ChatBackup.serializeBackupV4) {
+            // 关键：导出前先把内存里的最新数据保存到 localforage，等写完再打包
+            // （否则刚发的消息/刚改的设置还没落盘，导出的会是旧数据）
+            try { if (typeof saveTimeout !== 'undefined') clearTimeout(saveTimeout); } catch (e0) {}
+            try { if (typeof saveData === 'function') await saveData(); } catch (e1) { console.warn('[export] 导出前保存失败:', e1); }
             const payload = await ChatBackup.buildBackupPayload({
                 inclMsgs: true,
                 inclSet: true,
@@ -388,12 +392,26 @@ async function exportAllData() {
                 inclDg: true,
                 inclStickers: true
             });
+            // 备份里不需要携带本地紧急备份快照（旧数据），避免体积变大和导入干扰
+            try {
+                if (payload.localStorage) {
+                    delete payload.localStorage['BACKUP_V1_critical'];
+                    delete payload.localStorage['BACKUP_V1_timestamp'];
+                }
+            } catch (e2) {}
+            payload.exportedAt = new Date().toISOString();
+            try {
+                const mk = Object.keys(payload.localforage || {}).find(k => k.indexOf('chatMessages') !== -1);
+                if (mk) payload.messageCount = Array.isArray(payload.localforage[mk]) ? payload.localforage[mk].length : 0;
+            } catch (e3) {}
             const jsonString = ChatBackup.serializeBackupV4(payload);
-            const dateStr = new Date().toISOString().slice(0, 10);
-            const fileName = `chatapp-backup-${dateStr}.json`;
+            const now = new Date();
+            const pad2 = n => String(n).padStart(2, '0');
+            const stamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}_${pad2(now.getHours())}-${pad2(now.getMinutes())}`;
+            const fileName = `chatapp-backup-${stamp}.json`;
             const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
             downloadFileFallback(blob, fileName);
-            if (typeof showNotification === 'function') showNotification('已导出 JSON 备份', 'success');
+            if (typeof showNotification === 'function') showNotification('已导出最新备份' + (payload.messageCount != null ? '（' + payload.messageCount + ' 条消息）' : ''), 'success', 3500);
         } else {
             showNotification('备份模块或函数未加载，请刷新页面', 'error');
         }
@@ -402,6 +420,7 @@ async function exportAllData() {
         showNotification('全量导出失败，请重试', 'error');
     }
 }
+
 
 async function importAllData(file) {
     if (!file) return;
@@ -523,17 +542,53 @@ async function importAllData(file) {
         if (!selectedCats || selectedCats.length === 0) return;
 
         showNotification('正在恢复数据…', 'info', 3000);
-        await ChatBackup.applyBackupToStorage(data, {
-            selective: true,
-            selectedCategoryIds: selectedCats,
-            categories
-        });
-
-        showNotification('恢复完成，即将刷新页面…', 'success', 2000);
-        setTimeout(() => location.reload(), 2200);
+        // 关键：暂停一切保存 + 阻止旧内存写回，否则刷新前页面会用旧数据
+        // 把刚导入的备份覆盖回去（表现就是“导进去还是原来的数据”）
+        try { if (typeof saveTimeout !== 'undefined') clearTimeout(saveTimeout); } catch (e0) {}
+        window._blockSaveForRestore = true;
+        window._skipBackup = true;
+        window.__cxLastCallRaw = null;
+        window.__cxLastCallText = null;
+        try {
+            await ChatBackup.applyBackupToStorage(data, {
+                selective: true,
+                selectedCategoryIds: selectedCats,
+                categories
+            });
+        } catch (applyErr) {
+            window._blockSaveForRestore = false;
+            window._skipBackup = false;
+            throw applyErr;
+        }
+        // 清掉本地紧急备份快照（里面是旧消息/旧设置），避免刷新后被旧数据干扰
+        try { localStorage.removeItem('BACKUP_V1_critical'); localStorage.removeItem('BACKUP_V1_timestamp'); } catch (e2) {}
+        try { sessionStorage.setItem('cx_restore_ok', String(Date.now())); } catch (e3) {}
+        showNotification('恢复完成，正在刷新…', 'success', 1500);
+        setTimeout(() => { try { location.reload(); } catch (e4) {} }, 350);
+        // 兜底：万一刷新被拦截，最多 1.2 秒后再试一次（期间保持禁止保存，避免覆盖）
+        setTimeout(() => { try { location.reload(); } catch (e5) {} }, 1200);
     } catch (err) {
+        window._blockSaveForRestore = false;
+        window._skipBackup = false;
         console.error('全量导入失败:', err);
         const msg = err && err.message ? err.message : '未知错误';
         showNotification('导入失败：' + msg, 'error', 5000);
     }
 }
+
+/* 恢复备份刷新后提示一次 */
+(function () {
+    try {
+        document.addEventListener('DOMContentLoaded', function () {
+            setTimeout(function () {
+                try {
+                    var t = parseInt(sessionStorage.getItem('cx_restore_ok') || '0', 10) || 0;
+                    if (t && Date.now() - t < 120000) {
+                        sessionStorage.removeItem('cx_restore_ok');
+                        if (typeof showNotification === 'function') showNotification('备份已恢复 ✓', 'success', 3500);
+                    }
+                } catch (e) {}
+            }, 5200);
+        });
+    } catch (e0) {}
+})();
