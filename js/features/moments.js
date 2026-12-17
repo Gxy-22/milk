@@ -205,32 +205,36 @@
 
     // 梦角主动评论我的动态时说的话
     var THEME_COMMENTS = {
-        done: ['一件件划掉待办，这种感觉确实特别有成就感', '清单一条条变少，整个人都跟着轻松了吧', '全部划完的那一刻，一定超治愈 ✦'],
-        down: ['怎么啦，愿意的话跟我说说', '抱抱你，别一个人扛着', '我在这儿呢，难受就说出来'],
-        tired: ['辛苦啦，忙完记得好好歇一会儿', '别硬撑，累了就停一停', '今天也辛苦了，早点休息呀'],
-        food: ['看着就好香，吃完心情会变好吧', '好好吃饭最要紧啦', '下次带上我一起呀 ♡'],
-        sleep: ['夜深了，早点睡，晚安 ✦', '别熬太晚，睡个好觉', '好好休息，明天见'],
-        weather: ['天气变来变去的，记得照顾好自己', '不管什么天气，都要穿暖一点', '这种天气最适合待在家里了'],
-        love: ['突然有点心动是怎么回事 ♡', '我看到了哦，心里暖暖的', '嗯，我也有点想你'],
-        media: ['这个看着不错，回头我也想试试', '有好东西记得分享给我呀', '能让你这么投入，一定很精彩吧'],
-        scenery: ['画面感好强，好想和你一起看', '谢谢你把这个瞬间分享给我 ✦', '看到这张心情都被治愈了'],
-        chore: ['收拾干净之后心情也会跟着变好', '辛苦啦，忙完坐下来歇歇', '生活里这些小细节最可爱了'],
-        happy: ['看到你这么开心，我也跟着开心了 ✦', '好事要记下来，以后想起来还会笑', '这份好心情我也收到啦 ♡']
+        done: ['一件件划掉待办，这种感觉确实特别有成就感', '清单一条条变少，整个人都跟着轻松了吧', '全部划完的那一刻，一定超治愈 ✦', '好厉害，今天完成了这么多', '看着就觉得你今天超有干劲'],
+        down: ['怎么啦，愿意的话跟我说说', '抱抱你，别一个人扛着', '我在这儿呢，难受就说出来', '我在，想说的时候随时喊我'],
+        tired: ['辛苦啦，忙完记得好好歇一会儿', '别硬撑，累了就停一停', '今天也辛苦了，早点休息呀', '给自己留口气，别绷太紧'],
+        food: ['看着就好香，吃完心情会变好吧', '好好吃饭最要紧啦', '下次带上我一起呀 ♡', '吃得开心就好，不许亏待自己'],
+        sleep: ['夜深了，早点睡，晚安 ✦', '别熬太晚，睡个好觉', '好好休息，明天见', '睡个好觉，梦里见我呀'],
+        weather: ['天气变来变去的，记得照顾好自己', '不管什么天气，都要穿暖一点', '这种天气最适合待在家里了', '出门记得看天气，别着凉'],
+        love: ['突然有点心动是怎么回事 ♡', '我看到了哦，心里暖暖的', '嗯，我也有点想你', '这份喜欢我收到啦 ♡'],
+        media: ['这个看着不错，回头我也想试试', '有好东西记得分享给我呀', '能让你这么投入，一定很精彩吧', '看你这么喜欢，我也好奇了'],
+        scenery: ['画面感好强，好想和你一起看', '谢谢你把这个瞬间分享给我 ✦', '看到这张心情都被治愈了', '真美，就像你此刻的心情'],
+        chore: ['收拾干净之后心情也会跟着变好', '辛苦啦，忙完坐下来歇歇', '生活里这些小细节最可爱了', '把日子打理好，真了不起'],
+        happy: ['看到你这么开心，我也跟着开心了 ✦', '好事要记下来，以后想起来还会笑', '这份好心情我也收到啦 ♡', '愿你天天都这么元气满满']
     };
 
     // 我评论表达认同时，梦角顺着动态正文接话
     var THEME_AGREE = {
-        done: ['对吧，把待办一件件划掉真的超爽', '嗯嗯，那种清单清零的感觉最治愈了', '我们想到一块去了，完成的那一刻特有成就感 ✦'],
-        down: ['嗯，我懂那种感觉，有我在呢', '抱抱你，我陪着你'],
-        tired: ['嗯，累了就别逞强，好好休息一下', '是吧，忙完一定要给自己留点喘息的时间'],
-        food: ['对吧，吃到好吃的真的会开心', '嗯，那种满足感我也懂 ♡'],
-        sleep: ['嗯，睡个好觉比什么都重要', '是吧，早点躺着才舒服'],
-        weather: ['嗯，这种天气真的很有感觉', '对吧，天气一变整个人都跟着变'],
-        love: ['嗯，我也是这么觉得的', '对吧，喜欢一个人的感觉很明显 ♡'],
-        media: ['对吧，好作品就是会让人反复回味', '嗯嗯，那种沉浸进去的感觉很好'],
-        scenery: ['对吧，看到好看的风景心情都会变好', '嗯，那一刻一定很舒服吧 ✦'],
-        chore: ['嗯，收拾完真的会清爽很多', '对吧，干净的环境心情都亮堂了'],
-        happy: ['对吧，开心的时候连空气都是甜的', '嗯嗯，那种发自内心的开心最难得']
+        done: [
+            '对吧，把待办一件件划掉真的超爽', '嗯嗯，那种清单清零的感觉最治愈了',
+            '我们想到一块去了，完成的那一刻特有成就感 ✦', '真的，划掉最后一条那下最解压',
+            '看着清单一点点变空，心里也跟着亮堂了', '这种把事情做完的踏实感，谁懂啊'
+        ],
+        down: ['嗯，我懂那种感觉，有我在呢', '抱抱你，我陪着你', '难受就说出来，别一个人憋着', '我在呢，慢慢说给自己也听'],
+        tired: ['嗯，累了就别逞强，好好休息一下', '是吧，忙完一定要给自己留点喘息的时间', '辛苦过后的放松才最踏实', '歇一歇，你值得停下来'],
+        food: ['对吧，吃到好吃的真的会开心', '嗯，那种满足感我也懂 ♡', '好吃的东西最能治愈人了', '吃饱了心情都跟着变好呢'],
+        sleep: ['嗯，睡个好觉比什么都重要', '是吧，早点躺着才舒服', '好好睡一觉，明天又是新的一天', '夜深了就别硬撑啦'],
+        weather: ['嗯，这种天气真的很有感觉', '对吧，天气一变整个人都跟着变', '这种天最想窝在被子里了', '天气虽变，我陪你的心不变 ✦'],
+        love: ['嗯，我也是这么觉得的', '对吧，喜欢一个人的感觉很明显 ♡', '被你这么一说，我心里也软了一下', '嗯，这份心情我收下了'],
+        media: ['对吧，好作品就是会让人反复回味', '嗯嗯，那种沉浸进去的感觉很好', '好东西就该多分享几遍', '看得出来你真的很喜欢'],
+        scenery: ['对吧，看到好看的风景心情都会变好', '嗯，那一刻一定很舒服吧 ✦', '谢谢你把这个瞬间分享给我', '看着就让人心旷神怡呢'],
+        chore: ['嗯，收拾完真的会清爽很多', '对吧，干净的环境心情都亮堂了', '整理东西其实也是在整理心情', '忙完这一阵就能好好歇歇啦'],
+        happy: ['对吧，开心的时候连空气都是甜的', '嗯嗯，那种发自内心的开心最难得', '看到你开心，我也跟着乐了 ✦', '这样的好日子要多来几天']
     };
 
     function themeOfPost(p) {
@@ -292,6 +296,14 @@
             return pick(['被你夸得有点不好意思了 🥰', '嘿嘿，谢谢你喜欢~', '你这么说我会骄傲的 ✦']);
         }
 
+        // 4.5) “还记得吗 / 你记得我那句话呢 / 记得我说过…” —— 要正面回答“记得”
+        if (/(记得|还记得|记不记得|记得吗|那句话|说过的话|我说过|跟你说的|我提过)/.test(c)) {
+            return pick([
+                '记得呀，你说过的我都记着 ♡', '当然记得，关于你的事我都放在心上',
+                '怎么会忘，你那句话我还留着呢 ✦', '记得，你说的话我哪舍得忘'
+            ]);
+        }
+
         // 5) 问句：要“回答”，不能附和。结合正文给贴合的回应
         var isQ = /[?？]/.test(c) || /(为什么|为啥|干嘛|干什么|怎么|怎样|什么时候|哪里|哪儿|哪个|是不是|有没有|能不能|可不可以)/.test(c);
         if (isQ) {
@@ -351,7 +363,10 @@
             || /^(对|对的|对呀|对啊|是|是的|嗯|嗯嗯|真的|确实|懂|懂了|我也是)[的呀啊吧呢！!。~～\s]*$/.test(c)) {
             var thAgree = postTheme(pt);
             if (thAgree && THEME_AGREE[thAgree]) return pick(THEME_AGREE[thAgree]);
-            return pick(['对吧，我也这么觉得 ♡', '嗯嗯，我们想到一块去了 ✦', '被你这么一说，我心里也亮堂了']);
+            return pick([
+                '对吧，我也这么觉得 ♡', '嗯嗯，我们想到一块去了 ✦', '被你这么一说，我心里也亮堂了',
+                '真的，这种感觉多感慨几句都不够', '嗯，你懂我也懂，这就够了'
+            ]);
         }
 
         // 11) 谢谢
@@ -385,12 +400,22 @@
         // 2) 通用关键词兜底
         var hit = matchReply(c);
         if (hit) return hit;
-        // 3) 真诚倾听式兜底：顺着对方的话往下问，不用答非所问的万能句
+        // 3) 兜底：先抓动态正文的主题来接话（哪怕评论本身没关键词），再退到自然短句
+        var th = postTheme(pt);
+        if (th && THEME_AGREE[th]) return pick(THEME_AGREE[th]);
+        // 若动态里有可复述的短句，顺着它说，而不是追问“什么感觉”
+        if (pt && pt.length <= 30) {
+            return pick([
+                '嗯，我也看到了「' + pt + '」这句',
+                '对，「' + pt + '」，说得真好',
+                '就你说的这样，我觉得也很棒'
+            ]);
+        }
         return pick([
-            '嗯嗯，然后呢？',
-            '我在听呢，你慢慢说',
-            '原来是这样，那你当时是什么感觉？',
-            '这样呀，后来呢？'
+            '嗯嗯，我在听，你接着说',
+            '我懂你的意思啦',
+            '这样说出来就舒服些了吧',
+            '有道理，我记住啦'
         ]);
     }
 
@@ -775,6 +800,8 @@
             '.cx-moments-comment b{color:var(--accent-color);margin-right:5px}' +
             '.cx-moments-cedit{border:none;background:transparent;color:var(--text-secondary);font-size:11px;cursor:pointer;padding:2px 4px;flex-shrink:0;opacity:.55}' +
             '.cx-moments-cedit:hover{opacity:1;color:var(--accent-color)}' +
+            '.cx-m-cmt-tools{display:flex;gap:1px;flex-shrink:0;margin-left:2px}' +
+            '.cx-m-cmt-del:hover{color:#e74c3c!important}' +
             '.cx-moments-cform{display:flex;gap:6px;margin-top:9px;align-items:center}' +
             '.cx-moments-cform input{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:12.5px;font-family:var(--font-family)}' +
             '.cx-moments-cform button{border:none;border-radius:10px;background:var(--accent-color);color:#fff;padding:0 14px;font-size:12px;cursor:pointer;flex-shrink:0}' +
@@ -860,11 +887,13 @@
             tags = tags ? '<div class="cx-moments-tags">' + tags + '</div>' : '';
             var liked = !!p.liked;
             var comments = (p.comments || []).map(function (c) {
-                var editBtn = c.author === 'me'
-                    ? '<button class="cx-moments-cedit" data-act="edit-comment" data-cid="' + esc(c.id) + '" title="修改评论"><i class="fas fa-pen"></i></button>'
-                    : '';
+                var tools = '<span class="cx-m-cmt-tools">' +
+                    '<button class="cx-moments-cedit" data-act="edit-comment" data-cid="' + esc(c.id) + '" title="修改评论"><i class="fas fa-pen"></i></button>' +
+                    '<button class="cx-moments-cedit cx-m-cmt-del" data-act="del-comment" data-cid="' + esc(c.id) + '" title="删除评论"><i class="fas fa-xmark"></i></button>' +
+                    '</span>';
                 return '<div class="cx-moments-comment"><span class="cx-moments-ctext"><b>' +
-                    esc(nameOf(c.author)) + '：</b>' + esc(c.text) + '</span>' + editBtn + '</div>';
+                    esc(nameOf(c.author)) + '：</b>' + esc(c.text) + (c.editedAt ? ' <span style="opacity:.6;font-size:11px;">(已改)</span>' : '') +
+                    '</span>' + tools + '</div>';
             }).join('');
             var commentBox = comments
                 ? '<div class="cx-moments-comments">' + comments + '</div>' : '';
@@ -970,6 +999,15 @@
                 c.text = nv;
                 c.editedAt = Date.now();
                 save().then(function () { notify('评论已修改 ✦', 'success'); rerender(); });
+            });
+        });
+        // 删除评论（包括梦角发的）
+        box.querySelectorAll('[data-act="del-comment"]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var pid = btn.closest('.cx-moments-post').getAttribute('data-id');
+                var cid = btn.getAttribute('data-cid');
+                if (!confirm('确定删除这条评论吗？')) return;
+                removeComment(pid, cid);
             });
         });
         box.querySelectorAll('[data-cx-lightbox]').forEach(function (im) {
@@ -1079,6 +1117,13 @@
                 save().then(rerender);
             }, 1200 + Math.random() * 1400);
         }
+    }
+
+    function removeComment(pid, cid) {
+        var p = posts.find(function (x) { return x.id === pid; });
+        if (!p) return;
+        p.comments = (p.comments || []).filter(function (x) { return x.id !== cid; });
+        save().then(function () { notify('评论已删除', 'success'); rerender(); });
     }
 
     function removePost(id) {
