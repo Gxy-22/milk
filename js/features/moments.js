@@ -2722,10 +2722,16 @@
             el.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:50%;transform:translateX(-50%) translateY(-120%);z-index:99999;display:flex;align-items:center;gap:10px;min-width:230px;max-width:88vw;padding:9px 14px 9px 9px;border-radius:16px;background:var(--secondary-bg,#fff);color:var(--text-primary,#222);box-shadow:0 8px 30px rgba(0,0,0,.22);border:1px solid var(--border-color,#ddd);transition:transform .32s cubic-bezier(.2,.9,.3,1.2);font-family:var(--font-family);cursor:pointer;';
             document.body.appendChild(el);
         }
+        var th = null;
+        try { if (global.CXWebNotify && typeof global.CXWebNotify.cardTheme === 'function') th = global.CXWebNotify.cardTheme(); } catch (e) {}
+        el.style.background = th ? th.bg : 'var(--secondary-bg,#fff)';
+        el.style.color = th ? th.fg : 'var(--text-primary,#222)';
+        el.style.borderColor = th ? th.border : 'var(--border-color,#ddd)';
+        var subColor = th ? th.sub : 'var(--text-secondary,#888)';
         el.innerHTML = '' +
             (avatar ? '<img src="' + avatar + '" style="width:38px;height:38px;border-radius:50%;object-fit:cover;flex-shrink:0;">' : '<div style="width:38px;height:38px;border-radius:50%;background:var(--accent-color);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">' + String(name).charAt(0) + '</div>') +
             '<div style="min-width:0;flex:1;"><div style="font-size:13px;font-weight:700;line-height:1.3;">' + escHtml(name) + '</div>' +
-            '<div style="font-size:12px;color:var(--text-secondary,#888);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.5;">' + escHtml(text) + '</div></div>';
+            '<div style="font-size:12px;color:' + subColor + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.5;">' + escHtml(text) + '</div></div>';
         el.onclick = function () { hideBanner(); try { global.focus && global.focus(); } catch (e) {} };
         requestAnimationFrame(function () { el.style.transform = 'translateX(-50%) translateY(0)'; });
         clearTimeout(showInlineBanner._t);
@@ -3536,6 +3542,7 @@
     var INT_KEY = 'cx_wn_interval';     // 间隔分钟（默认 60）
     var LAST_KEY = 'cx_wn_last';        // 上次弹窗时间戳
     var lastText = '';                  // 最近一条消息（给媒体通知卡片用）
+    var BG_KEY = 'cx_wn_bg';            // 顶部卡片自定义背景色（网页内，空=默认）
 
     var DEFAULT_MSGS = [
         '想你了，现在在做什么呀？',
@@ -3578,6 +3585,22 @@
         return lines.length ? lines : DEFAULT_MSGS;
     }
     function getIntervalMin() { var n = parseInt(lsGet(INT_KEY, '60'), 10); if (!n || n < 1) n = 60; return n; }
+
+    /* ---------------- 顶部卡片颜色 ---------------- */
+    function normHex(v) { v = String(v || '').trim(); return /^#[0-9a-fA-F]{6}$/.test(v) ? v : ''; }
+    function cardTheme() {
+        var bg = normHex(lsGet(BG_KEY, ''));
+        if (!bg) return null;
+        var r = parseInt(bg.substr(1, 2), 16), g = parseInt(bg.substr(3, 2), 16), b = parseInt(bg.substr(5, 2), 16);
+        var lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        var dark = lum < 0.58;
+        return {
+            bg: bg,
+            fg: dark ? '#ffffff' : '#222222',
+            sub: dark ? 'rgba(255,255,255,.72)' : 'rgba(0,0,0,.55)',
+            border: dark ? 'rgba(255,255,255,.22)' : 'rgba(0,0,0,.08)'
+        };
+    }
 
     /* ---------------- 手机通知栏 + 媒体通知卡片 ---------------- */
     function sysStatusText() {
@@ -3623,7 +3646,7 @@
 
     /* ---------------- 顶部卡片 ---------------- */
     var hideTimer = null;
-    function showBanner(text) {
+    function showBanner(text, silent) {
         var name = getName();
         var avatar = getAvatar();
         lastText = text;
@@ -3635,16 +3658,23 @@
             el.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%) translateY(-150%);width:92vw;max-width:420px;box-sizing:border-box;display:flex;align-items:flex-start;gap:11px;padding:12px 14px;border-radius:18px;background:var(--secondary-bg,#fff);color:var(--text-primary,#111);box-shadow:0 10px 34px rgba(0,0,0,.24);border:1px solid var(--border-color,#e5e5e5);z-index:99999;transition:transform .4s cubic-bezier(.22,.9,.3,1.08),opacity .3s;font-family:var(--font-family);cursor:pointer;opacity:0;';
             document.body.appendChild(el);
         }
+        var th = cardTheme();
+        el.style.background = th ? th.bg : 'var(--secondary-bg,#fff)';
+        el.style.color = th ? th.fg : 'var(--text-primary,#111)';
+        el.style.borderColor = th ? th.border : 'var(--border-color,#e5e5e5)';
+        var subColor = th ? th.sub : 'var(--text-secondary,#999)';
+        var msgColor = th ? th.fg : 'var(--text-primary,#222)';
+        var avBorder = th ? th.border : 'var(--border-color,#ddd)';
         var avHtml = avatar
-            ? '<img src="' + esc(avatar) + '" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover;flex-shrink:0;border:1px solid var(--border-color,#ddd);background:var(--primary-bg,#f5f5f5);">'
+            ? '<img src="' + esc(avatar) + '" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover;flex-shrink:0;border:1px solid ' + avBorder + ';background:var(--primary-bg,#f5f5f5);">'
             : '<div style="width:44px;height:44px;border-radius:50%;background:var(--accent-color);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:17px;flex-shrink:0;">' + esc(name.charAt(0)) + '</div>';
         el.innerHTML = avHtml +
             '<div style="min-width:0;flex:1;text-align:left;">' +
             '  <div style="display:flex;align-items:baseline;gap:8px;">' +
             '    <span style="font-size:14px;font-weight:700;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(name) + '</span>' +
-            '    <span style="font-size:11px;color:var(--text-secondary,#999);flex-shrink:0;">刚刚</span>' +
+            '    <span style="font-size:11px;color:' + subColor + ';flex-shrink:0;">刚刚</span>' +
             '  </div>' +
-            '  <div style="font-size:13px;line-height:1.55;color:var(--text-primary,#222);word-break:break-word;margin-top:2px;">' + esc(text) + '</div>' +
+            '  <div style="font-size:13px;line-height:1.55;color:' + msgColor + ';word-break:break-word;margin-top:2px;">' + esc(text) + '</div>' +
             '</div>';
         el.onclick = function () { hideBanner(); };
         el.style.display = 'flex';
@@ -3655,7 +3685,7 @@
         });
         clearTimeout(hideTimer);
         hideTimer = setTimeout(hideBanner, 6500);
-        try { if (typeof playSound === 'function') playSound('message'); } catch (e) {}
+        if (!silent) { try { if (typeof playSound === 'function') playSound('message'); } catch (e) {} }
     }
     function hideBanner() {
         var el = document.getElementById('cx-webnotify-banner');
@@ -3717,6 +3747,12 @@
             '      <div id="cx-wn-avprev" style="width:46px;height:46px;border-radius:50%;overflow:hidden;border:1px solid var(--border-color);background:var(--primary-bg);display:flex;align-items:center;justify-content:center;flex-shrink:0;"></div>' +
             '      <label style="cursor:pointer;color:var(--accent-color);font-size:12.5px;border:1px solid var(--border-color);border-radius:10px;padding:7px 11px;"><i class="fas fa-image"></i> 换头像<input type="file" id="cx-wn-avfile" accept="image/*" style="display:none;"></label>' +
             '      <button type="button" id="cx-wn-avreset" class="modal-btn modal-btn-secondary" style="width:auto;padding:7px 11px;font-size:12px;">默认头像</button>' +
+            '    </div>' +
+            '    <div style="font-weight:600;margin-bottom:6px;">网页通知卡片颜色</div>' +
+            '    <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">' +
+            '      <input type="color" id="cx-wn-bg" value="#ffffff" style="width:48px;height:36px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);padding:2px;cursor:pointer;flex-shrink:0;">' +
+            '      <button type="button" id="cx-wn-bgreset" class="modal-btn modal-btn-secondary" style="width:auto;padding:7px 11px;font-size:12px;flex-shrink:0;">默认颜色</button>' +
+            '      <span style="font-size:11px;color:var(--text-secondary);line-height:1.5;">网页里顶部弹出的卡片可以换色；手机通知栏的卡片底色由安卓系统决定，改不了。</span>' +
             '    </div>' +
             '    <div style="font-weight:600;margin-bottom:6px;">消息内容（一行一条，随机发）</div>' +
             '    <textarea id="cx-wn-msgs" rows="5" placeholder="留空使用默认消息；想说什么就写什么，每行一条" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;line-height:1.6;resize:vertical;outline:none;"></textarea>' +
@@ -3829,6 +3865,23 @@
             paintAvatar();
             statusEl.textContent = '已恢复默认头像（用主页里梦角的头像）。';
         });
+        var bgInp = m.querySelector('#cx-wn-bg');
+        if (bgInp) {
+            var savedBg = normHex(lsGet(BG_KEY, ''));
+            if (savedBg) bgInp.value = savedBg;
+            bgInp.addEventListener('change', function () {
+                lsSet(BG_KEY, bgInp.value);
+                showBanner('看看这个颜色好看吗 ♡', true);
+                statusEl.textContent = '卡片颜色已保存 ✓';
+            });
+        }
+        var bgReset = m.querySelector('#cx-wn-bgreset');
+        if (bgReset) bgReset.addEventListener('click', function () {
+            lsSet(BG_KEY, '');
+            if (bgInp) bgInp.value = '#ffffff';
+            showBanner('已恢复默认颜色', true);
+            statusEl.textContent = '已恢复默认卡片颜色。';
+        });
         m.querySelector('#cx-wn-test').addEventListener('click', function () {
             lsSet(NAME_KEY, nameInp.value.trim());
             lsSet(MSGS_KEY, msgsInp.value);
@@ -3939,7 +3992,8 @@
         getMsgs: getMsgs,
         sendSystem: sendSystem,
         testSystem: function (text) { return sendSystem(text || pick(getMsgs())); },
-        setMediaMeta: setMediaMeta
+        setMediaMeta: setMediaMeta,
+        cardTheme: cardTheme
     };
 })(window);
 
