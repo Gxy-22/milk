@@ -2656,17 +2656,23 @@
             try { if (typeof showNotification === 'function') showNotification('此浏览器不支持系统通知', 'warning'); } catch (e) {}
             return;
         }
-        if (Notification.permission === 'granted') {
+        function onGranted() {
             lsSet('notifEnabled', '1');
+            try { if (global.CXSysNotify) global.CXSysNotify.register(); } catch (e) {}
+            try {
+                if (global.CXWebNotify && typeof global.CXWebNotify.testSystem === 'function') {
+                    global.CXWebNotify.testSystem();
+                } else if (global.CXSysNotify) {
+                    global.CXSysNotify.show(partnerName(), '消息提醒已开启 ✦', { icon: partnerAvatar() });
+                }
+            } catch (e) {}
             try { if (typeof showNotification === 'function') showNotification('系统通知已开启', 'success'); } catch (e) {}
-            return;
         }
+        if (Notification.permission === 'granted') { onGranted(); return; }
         try {
             Notification.requestPermission().then(function (perm) {
-                if (perm === 'granted') {
-                    lsSet('notifEnabled', '1');
-                    try { new Notification('消息提醒已开启 ✦', { body: '以后收到消息，我会弹窗告诉你', icon: partnerAvatar() || undefined, tag: 'cx-notif-on' }); } catch (e) {}
-                } else {
+                if (perm === 'granted') onGranted();
+                else {
                     try { if (typeof showNotification === 'function') showNotification('未授权通知，弹窗可能不会显示', 'warning'); } catch (e) {}
                 }
             });
@@ -2688,14 +2694,20 @@
                 }
             } catch (e) {}
 
-            // 系统通知：后台/关闭页面时靠它
+            // 系统通知：手机通知栏（安卓 Chrome 需走 Service Worker；前台只弹页内横幅）
             try {
+                var wn = global.CXWebNotify;
+                if (wn && typeof wn.setMediaMeta === 'function') wn.setMediaMeta(text);
                 if (lsGet('notifEnabled', '1') === '0') return;
                 if (!('Notification' in global) || Notification.permission !== 'granted') return;
-                var opts = { body: text, tag: 'cx-msg-' + Date.now(), renotify: true };
-                if (avatar) opts.icon = avatar;
-                var n = new Notification(name, opts);
-                try { n.onclick = function () { global.focus && global.focus(); }; } catch (e) {}
+                if (!document.hidden) return;
+                var sysName = (wn && typeof wn.getName === 'function') ? wn.getName() : name;
+                var sysAvatar = (wn && typeof wn.getAvatar === 'function') ? wn.getAvatar() : avatar;
+                if (wn && typeof wn.sendSystem === 'function') {
+                    wn.sendSystem(text, sysName, sysAvatar);
+                } else if (global.CXSysNotify) {
+                    global.CXSysNotify.show(sysName, text, { icon: sysAvatar });
+                }
             } catch (e) {}
         };
         if (typeof original !== 'function') requestNotifPermission();
@@ -3427,6 +3439,86 @@
 })(window);
 
 /* ================================================================
+ *  手机通知栏系统通知 (cx-sysnotify)
+ * ---------------------------------------------------------------
+ *  安卓 Chrome 里普通 new Notification() 会报 Illegal constructor，
+ *  必须用 Service Worker 的 registration.showNotification() 才能
+ *  真正把通知显示到手机通知栏（头像 + 名字 + 消息，点通知回页面）。
+ *  依赖站点根目录的 sw.js。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    var regPromise = null;
+
+    function perm() {
+        try { return ('Notification' in global) ? Notification.permission : 'unsupported'; }
+        catch (e) { return 'unsupported'; }
+    }
+    function supported() {
+        return ('Notification' in global) && ('serviceWorker' in navigator);
+    }
+    function register() {
+        if (!('serviceWorker' in navigator)) return Promise.resolve(null);
+        if (regPromise) return regPromise;
+        try {
+            regPromise = navigator.serviceWorker.register('./sw.js', { scope: './' })
+                .then(function () { return navigator.serviceWorker.ready; })
+                .catch(function (err) {
+                    console.warn('[cx-sysnotify] Service Worker 注册失败（确认 sw.js 已放到站点根目录）:', err);
+                    regPromise = null;
+                    return null;
+                });
+        } catch (e) { regPromise = null; return Promise.resolve(null); }
+        return regPromise;
+    }
+    function legacy(title, body, o) {
+        try {
+            if (!('Notification' in global)) return false;
+            var n = new Notification(title, { body: body, icon: o.icon, tag: o.tag });
+            n.onclick = function () { try { global.focus(); n.close(); } catch (e) {} };
+            return true;
+        } catch (e) { return false; }
+    }
+    function show(title, body, opts) {
+        opts = opts || {};
+        return new Promise(function (resolve) {
+            var t = String(title == null || title === '' ? '传讯' : title);
+            var b = String(body == null ? '' : body);
+            try {
+                if (perm() !== 'granted') { resolve(false); return; }
+                var o = {
+                    body: b,
+                    tag: opts.tag || 'cx-partner-msg',
+                    renotify: true,
+                    data: { url: opts.url || location.href, ts: Date.now() }
+                };
+                if (opts.icon) { o.icon = opts.icon; o.badge = opts.icon; }
+                if (opts.image) o.image = opts.image;
+                register().then(function (reg) {
+                    if (reg && typeof reg.showNotification === 'function') {
+                        try {
+                            reg.showNotification(t, o).then(function () { resolve(true); })
+                                .catch(function (err) {
+                                    console.warn('[cx-sysnotify] showNotification 失败，改用普通通知:', err);
+                                    resolve(legacy(t, b, o));
+                                });
+                        } catch (err) {
+                            console.warn('[cx-sysnotify] showNotification 异常:', err);
+                            resolve(legacy(t, b, o));
+                        }
+                    } else {
+                        resolve(legacy(t, b, o));
+                    }
+                });
+            } catch (e) { console.warn('[cx-sysnotify]', e); resolve(false); }
+        });
+    }
+
+    global.CXSysNotify = { show: show, register: register, permission: perm, supported: supported };
+})(window);
+
+/* ================================================================
  *  网页内消息通知 (cx-webnotify)
  * ---------------------------------------------------------------
  *  网页开着时，梦角按设定的间隔在页面顶部弹出通知卡片：
@@ -3443,6 +3535,7 @@
     var MSGS_KEY = 'cx_wn_msgs';        // 自定义消息，一行一条（空=用默认）
     var INT_KEY = 'cx_wn_interval';     // 间隔分钟（默认 60）
     var LAST_KEY = 'cx_wn_last';        // 上次弹窗时间戳
+    var lastText = '';                  // 最近一条消息（给媒体通知卡片用）
 
     var DEFAULT_MSGS = [
         '想你了，现在在做什么呀？',
@@ -3486,11 +3579,55 @@
     }
     function getIntervalMin() { var n = parseInt(lsGet(INT_KEY, '60'), 10); if (!n || n < 1) n = 60; return n; }
 
+    /* ---------------- 手机通知栏 + 媒体通知卡片 ---------------- */
+    function sysStatusText() {
+        try {
+            if (!('Notification' in global)) return '此浏览器不支持系统通知，用页面内顶部卡片即可。';
+            if (!('serviceWorker' in navigator)) return '此浏览器不支持通知栏通知，用页面内顶部卡片即可。';
+            var p = Notification.permission;
+            if (p === 'granted') return '已开启 ✓ 网页在后台或锁屏时，消息会出现在手机通知栏（头像 · 名字 · 消息）。';
+            if (p === 'denied') return '已被拒绝：到 Chrome 的网站设置 → 通知 里改为允许，再点「开启通知栏」。';
+            return '未开启：点「开启通知栏」并允许通知，消息就会像微信一样出现在手机通知栏。';
+        } catch (e) { return ''; }
+    }
+    function sendSystem(text, overrideName, overrideAvatar) {
+        try {
+            var sys = global.CXSysNotify;
+            if (!sys || typeof sys.show !== 'function') return Promise.resolve(false);
+            if (sys.permission() !== 'granted') return Promise.resolve(false);
+            var nm = overrideName || getName();
+            var av = overrideAvatar || getAvatar();
+            lastText = text || lastText;
+            return sys.show(nm, text, { icon: av, tag: 'cx-partner-msg' });
+        } catch (e) { return Promise.resolve(false); }
+    }
+    function setMediaMeta(text) {
+        try {
+            if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+            lastText = text || lastText;
+            var nm = getName();
+            var av = getAvatar();
+            var artwork = [];
+            if (av) {
+                var mime = /^data:image\/png/i.test(av) ? 'image/png' : (/^data:image\/webp/i.test(av) ? 'image/webp' : 'image/jpeg');
+                artwork.push({ src: av, sizes: '256x256', type: mime });
+            }
+            navigator.mediaSession.metadata = new MediaMetadata({
+                title: nm,
+                artist: lastText || '发来一条新消息',
+                album: '传讯',
+                artwork: artwork
+            });
+        } catch (e) {}
+    }
+
     /* ---------------- 顶部卡片 ---------------- */
     var hideTimer = null;
     function showBanner(text) {
         var name = getName();
         var avatar = getAvatar();
+        lastText = text;
+        try { setMediaMeta(text); } catch (e) {}
         var el = document.getElementById('cx-webnotify-banner');
         if (!el) {
             el = document.createElement('div');
@@ -3539,8 +3676,19 @@
         return true;
     }
     function tick() {
-        try { if (document.hidden) return; } catch (e) {}
-        if (isOn() && due()) fire();
+        if (!isOn() || !due()) return;
+        if (document.hidden) {
+            // 页面在后台/锁屏：发到手机通知栏；没授权就等回到页面再弹卡片
+            var text = pick(getMsgs());
+            sendSystem(text).then(function (ok) {
+                if (ok) {
+                    lsSet(LAST_KEY, String(Date.now()));
+                    try { setMediaMeta(text); } catch (e) {}
+                }
+            });
+            return;
+        }
+        fire();
     }
 
     /* ---------------- 设置面板 ---------------- */
@@ -3576,6 +3724,15 @@
             '    <div style="font-weight:600;margin-bottom:6px;">发送间隔</div>' +
             '    <select id="cx-wn-int" style="width:100%;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;margin-bottom:12px;">' + intOpts + '</select>' +
             '    <button id="cx-wn-test" class="modal-btn modal-btn-primary" style="width:100%;margin-bottom:8px;"><i class="fas fa-paper-plane"></i> 立即弹一条试试</button>' +
+            '    <div style="background:var(--primary-bg);border:1px solid var(--border-color);border-radius:12px;padding:12px 14px;margin-bottom:12px;">' +
+            '      <div style="font-weight:600;margin-bottom:4px;">手机通知栏（像微信一样）</div>' +
+            '      <div id="cx-wn-sys-status" style="font-size:11.5px;color:var(--text-secondary);line-height:1.6;margin-bottom:8px;"></div>' +
+            '      <div style="display:flex;gap:8px;">' +
+            '        <button type="button" id="cx-wn-sys-perm" class="modal-btn modal-btn-primary" style="flex:1;padding:9px 8px;font-size:12.5px;">开启通知栏</button>' +
+            '        <button type="button" id="cx-wn-sys-test" class="modal-btn modal-btn-secondary" style="flex:1;padding:9px 8px;font-size:12.5px;">发一条到通知栏</button>' +
+            '      </div>' +
+            '      <div style="font-size:11px;color:var(--text-secondary);margin-top:8px;">显示梦角头像、名字和消息，点通知回到网页。网页要开着（可切后台/锁屏，别关掉标签页）。</div>' +
+            '    </div>' +
             '    <div id="cx-wn-status" style="font-size:12px;color:var(--text-secondary);min-height:18px;line-height:1.6;"></div>' +
             '    <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border-color);font-size:11px;color:var(--text-secondary);">' +
             '      只在这个网页开着时才会弹（页面在后台时，回到页面就会补弹）。想完全关掉网页也收，可用设置里的「关掉网页也收消息（微信）」。' +
@@ -3589,6 +3746,7 @@
         var msgsInp = m.querySelector('#cx-wn-msgs');
         var intSel = m.querySelector('#cx-wn-int');
         var statusEl = m.querySelector('#cx-wn-status');
+        var sysStatusEl = m.querySelector('#cx-wn-sys-status');
 
         // 回填已保存的值
         nameInp.value = String(lsGet(NAME_KEY, '') || '');
@@ -3610,8 +3768,13 @@
                 : '<span style="font-weight:700;font-size:17px;color:#fff;">' + esc(nm.charAt(0)) + '</span>';
             if (!av) host.style.background = 'var(--accent-color)'; else host.style.background = 'var(--primary-bg)';
         }
+        function paintSysStatus(extra) {
+            if (!sysStatusEl) return;
+            sysStatusEl.textContent = extra || sysStatusText();
+        }
         paintToggle();
         paintAvatar();
+        paintSysStatus();
 
         m.querySelector('#cx-wn-toggle').addEventListener('click', function () {
             lsSet(ON_KEY, isOn() ? '0' : '1');
@@ -3670,8 +3833,54 @@
             lsSet(NAME_KEY, nameInp.value.trim());
             lsSet(MSGS_KEY, msgsInp.value);
             lsSet(INT_KEY, intSel.value);
-            showBanner(pick(getMsgs()));
+            var msg = pick(getMsgs());
+            showBanner(msg);
             statusEl.textContent = '已弹出 ✓ 看看页面顶部（点一下卡片会收起来）。';
+            if (global.CXSysNotify && global.CXSysNotify.permission() === 'granted') {
+                sendSystem(msg).then(function (ok) {
+                    paintSysStatus(ok ? '已同时发到手机通知栏，下拉通知栏看看 ✓' : '通知栏发送失败：确认 sw.js 已上传到站点根目录，且系统允许 Chrome 通知。');
+                });
+            } else {
+                paintSysStatus();
+            }
+        });
+        var sysPermBtn = m.querySelector('#cx-wn-sys-perm');
+        if (sysPermBtn) sysPermBtn.addEventListener('click', function () {
+            if (!('Notification' in global)) { paintSysStatus('此浏览器不支持系统通知。'); return; }
+            if (!('serviceWorker' in navigator)) { paintSysStatus('此浏览器不支持通知栏通知。'); return; }
+            function granted() {
+                try { lsSet('notifEnabled', '1'); } catch (e) {}
+                try { if (global.CXSysNotify) global.CXSysNotify.register(); } catch (e) {}
+                paintSysStatus('授权成功，正在发一条测试通知…');
+                setTimeout(function () {
+                    sendSystem(pick(getMsgs())).then(function (ok) {
+                        paintSysStatus(ok ? '已发送到手机通知栏，下拉通知栏看看 ✓（看不到请检查系统设置里是否允许 Chrome 通知）' : '发送失败：请确认系统允许 Chrome 发通知，且 sw.js 已上传到站点根目录。');
+                    });
+                }, 450);
+            }
+            if (Notification.permission === 'granted') { granted(); return; }
+            try {
+                Notification.requestPermission().then(function (p) {
+                    if (p === 'granted') granted();
+                    else paintSysStatus(p === 'denied' ? '通知权限被拒绝：请到 Chrome 网站设置 → 通知 里允许，再来点一次。' : '没有授权，无法发到通知栏。');
+                }).catch(function () { paintSysStatus('请求权限失败，请重试。'); });
+            } catch (e) { paintSysStatus('请求权限失败，请重试。'); }
+        });
+        var sysTestBtn = m.querySelector('#cx-wn-sys-test');
+        if (sysTestBtn) sysTestBtn.addEventListener('click', function () {
+            lsSet(NAME_KEY, nameInp.value.trim());
+            lsSet(MSGS_KEY, msgsInp.value);
+            lsSet(INT_KEY, intSel.value);
+            var msg = pick(getMsgs());
+            lastText = msg;
+            showBanner(msg);
+            if (Notification.permission === 'granted') {
+                sendSystem(msg).then(function (ok) {
+                    paintSysStatus(ok ? '已发送到手机通知栏，下拉通知栏看看 ✓' : '发送失败：请确认系统允许 Chrome 通知，并确认 sw.js 已上传到站点根目录。');
+                });
+            } else {
+                paintSysStatus('还没有通知权限：先点左边「开启通知栏」并允许通知。');
+            }
         });
         m.querySelector('#cx-wn-close').addEventListener('click', function () { closeModal(); });
         m.addEventListener('click', function (e) { if (e.target === m) closeModal(); });
@@ -3710,6 +3919,7 @@
 
     function boot() {
         addMenuEntry();
+        try { if (global.CXSysNotify) global.CXSysNotify.register(); } catch (e) {}
         setInterval(addMenuEntry, 2000);
         // 页面打开 6 秒后：若开着且到了时间（或第一次），先弹一条
         setTimeout(function () { if (isOn() && due()) fire(); }, 6000);
@@ -3723,6 +3933,51 @@
         open: openModal,
         test: function (text) { showBanner(text || pick(getMsgs())); },
         show: showBanner,
-        hide: hideBanner
+        hide: hideBanner,
+        getName: getName,
+        getAvatar: getAvatar,
+        getMsgs: getMsgs,
+        sendSystem: sendSystem,
+        testSystem: function (text) { return sendSystem(text || pick(getMsgs())); },
+        setMediaMeta: setMediaMeta
     };
+})(window);
+
+/* ================================================================
+ *  保活音频的 Chrome 媒体通知卡片 → 显示梦角头像 / 名字 / 消息
+ * ---------------------------------------------------------------
+ *  通知栏里「Chrome · gxy-22.github.io 传讯」那张卡片是保活音频
+ *  产生的媒体通知。用 MediaSession 把它的标题/内容/封面换成梦角，
+ *  不需要通知权限也会显示。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+    var KEEPALIVE_HINT = '0db914b9'; // features.js 里保活音频地址的特征片段
+    var hooked = [];
+
+    function applyMeta() {
+        try {
+            var wn = global.CXWebNotify;
+            if (wn && typeof wn.setMediaMeta === 'function') wn.setMediaMeta('');
+        } catch (e) {}
+    }
+    function hook(el) {
+        if (!el || hooked.indexOf(el) !== -1) return;
+        hooked.push(el);
+        el.addEventListener('play', applyMeta);
+        applyMeta();
+    }
+    try {
+        var proto = global.HTMLMediaElement && global.HTMLMediaElement.prototype;
+        if (proto && proto.play) {
+            var origPlay = proto.play;
+            proto.play = function () {
+                try {
+                    var src = this.currentSrc || this.src || '';
+                    if (src.indexOf(KEEPALIVE_HINT) !== -1) hook(this);
+                } catch (e) {}
+                return origPlay.apply(this, arguments);
+            };
+        }
+    } catch (e) {}
 })(window);
