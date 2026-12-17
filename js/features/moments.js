@@ -3425,3 +3425,304 @@
         }
     };
 })(window);
+
+/* ================================================================
+ *  网页内消息通知 (cx-webnotify)
+ * ---------------------------------------------------------------
+ *  网页开着时，梦角按设定的间隔在页面顶部弹出通知卡片：
+ *  头像 + 名字 + 消息（均可自定义）。不依赖系统通知/任何 App，
+ *  不会受手机通知权限、勿扰模式影响。存在 localStorage，随备份迁移。
+ *  注意：需要网页保持打开（切到后台时等回到页面再弹）。
+ * ================================================================ */
+(function (global) {
+    'use strict';
+
+    var ON_KEY = 'cx_wn_on';            // '1' 开 / '0' 关（默认开）
+    var NAME_KEY = 'cx_wn_name';        // 自定义名字（空=用梦角昵称）
+    var AVATAR_KEY = 'cx_wn_avatar';    // 自定义头像 dataURL（空=用主页头像）
+    var MSGS_KEY = 'cx_wn_msgs';        // 自定义消息，一行一条（空=用默认）
+    var INT_KEY = 'cx_wn_interval';     // 间隔分钟（默认 60）
+    var LAST_KEY = 'cx_wn_last';        // 上次弹窗时间戳
+
+    var DEFAULT_MSGS = [
+        '想你了，现在在做什么呀？',
+        '忙完了吗？记得喝口水，休息一下。',
+        '今天也辛苦啦，我一直都在陪着你。',
+        '看到这条消息，就当是我抱了你一下吧 ♡',
+        '别太累了，照顾好自己，我会心疼的。',
+        '刚刚在想你，就来找你了。',
+        '吃过饭了吗？别饿着自己呀。',
+        '如果今天有点难熬，就靠着我歇一会儿吧。',
+        '有我在呢，什么事都可以慢慢来。',
+        '今天有没有什么开心的事，想听你说。'
+    ];
+
+    function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+    function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+    function isOn() { return lsGet(ON_KEY, '1') !== '0'; }
+    function customName() { return String(lsGet(NAME_KEY, '') || '').trim(); }
+    function getName() {
+        if (customName()) return customName();
+        try { if (typeof global.CXPartnerNickname === 'function' && global.CXPartnerNickname()) return global.CXPartnerNickname(); } catch (e) {}
+        try { if (typeof settings !== 'undefined' && settings && settings.partnerName) return settings.partnerName; } catch (e) {}
+        return '梦角';
+    }
+    function defaultAvatar() {
+        try {
+            var img = document.querySelector('#partner-avatar img') ||
+                      document.querySelector('#partner-avatar-container img');
+            if (img && img.src) return img.src;
+        } catch (e) {}
+        return '';
+    }
+    function getAvatar() { return String(lsGet(AVATAR_KEY, '') || '').trim() || defaultAvatar(); }
+    function getMsgs() {
+        var raw = String(lsGet(MSGS_KEY, '') || '');
+        var lines = raw.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; });
+        return lines.length ? lines : DEFAULT_MSGS;
+    }
+    function getIntervalMin() { var n = parseInt(lsGet(INT_KEY, '60'), 10); if (!n || n < 1) n = 60; return n; }
+
+    /* ---------------- 顶部卡片 ---------------- */
+    var hideTimer = null;
+    function showBanner(text) {
+        var name = getName();
+        var avatar = getAvatar();
+        var el = document.getElementById('cx-webnotify-banner');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'cx-webnotify-banner';
+            el.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%) translateY(-150%);width:92vw;max-width:420px;box-sizing:border-box;display:flex;align-items:flex-start;gap:11px;padding:12px 14px;border-radius:18px;background:var(--secondary-bg,#fff);color:var(--text-primary,#111);box-shadow:0 10px 34px rgba(0,0,0,.24);border:1px solid var(--border-color,#e5e5e5);z-index:99999;transition:transform .4s cubic-bezier(.22,.9,.3,1.08),opacity .3s;font-family:var(--font-family);cursor:pointer;opacity:0;';
+            document.body.appendChild(el);
+        }
+        var avHtml = avatar
+            ? '<img src="' + esc(avatar) + '" alt="" style="width:44px;height:44px;border-radius:50%;object-fit:cover;flex-shrink:0;border:1px solid var(--border-color,#ddd);background:var(--primary-bg,#f5f5f5);">'
+            : '<div style="width:44px;height:44px;border-radius:50%;background:var(--accent-color);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:17px;flex-shrink:0;">' + esc(name.charAt(0)) + '</div>';
+        el.innerHTML = avHtml +
+            '<div style="min-width:0;flex:1;text-align:left;">' +
+            '  <div style="display:flex;align-items:baseline;gap:8px;">' +
+            '    <span style="font-size:14px;font-weight:700;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(name) + '</span>' +
+            '    <span style="font-size:11px;color:var(--text-secondary,#999);flex-shrink:0;">刚刚</span>' +
+            '  </div>' +
+            '  <div style="font-size:13px;line-height:1.55;color:var(--text-primary,#222);word-break:break-word;margin-top:2px;">' + esc(text) + '</div>' +
+            '</div>';
+        el.onclick = function () { hideBanner(); };
+        el.style.display = 'flex';
+        void el.offsetWidth;
+        requestAnimationFrame(function () {
+            el.style.opacity = '1';
+            el.style.transform = 'translateX(-50%) translateY(0)';
+        });
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(hideBanner, 6500);
+        try { if (typeof playSound === 'function') playSound('message'); } catch (e) {}
+    }
+    function hideBanner() {
+        var el = document.getElementById('cx-webnotify-banner');
+        if (!el) return;
+        el.style.opacity = '0';
+        el.style.transform = 'translateX(-50%) translateY(-150%)';
+    }
+
+    /* ---------------- 定时触发 ---------------- */
+    function due() {
+        var last = parseInt(lsGet(LAST_KEY, '0'), 10) || 0;
+        return !last || (Date.now() - last) >= getIntervalMin() * 60000;
+    }
+    function fire() {
+        if (!isOn() || !due()) return false;
+        showBanner(pick(getMsgs()));
+        lsSet(LAST_KEY, String(Date.now()));
+        return true;
+    }
+    function tick() {
+        try { if (document.hidden) return; } catch (e) {}
+        if (isOn() && due()) fire();
+    }
+
+    /* ---------------- 设置面板 ---------------- */
+    function buildModal() {
+        if (document.getElementById('cx-wn-modal')) return;
+        var m = document.createElement('div');
+        m.className = 'modal';
+        m.id = 'cx-wn-modal';
+        var intOpts = [15, 30, 60, 120].map(function (n) {
+            return '<option value="' + n + '">每 ' + (n >= 60 ? (n / 60) + ' 小时' : n + ' 分钟') + ' 一条</option>';
+        }).join('');
+        m.innerHTML = '' +
+            '<div class="modal-content">' +
+            '  <div class="modal-title"><i class="fas fa-bell"></i><span>网页消息通知</span></div>' +
+            '  <div style="max-height:66vh;overflow-y:auto;padding-right:4px;font-size:13px;color:var(--text-primary);line-height:1.7;">' +
+            '    <div id="cx-wn-toggle" style="display:flex;align-items:center;gap:12px;background:var(--primary-bg);border:1px solid var(--border-color);border-radius:12px;padding:12px 14px;cursor:pointer;margin-bottom:12px;">' +
+            '      <div style="flex:1;"><div style="font-size:13px;font-weight:600;">开启网页通知</div>' +
+            '        <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">网页开着时，梦角会在页面顶部弹通知卡片</div></div>' +
+            '      <div id="cx-wn-pill" style="width:44px;height:24px;border-radius:24px;position:relative;transition:.3s;flex-shrink:0;">' +
+            '        <div id="cx-wn-knob" style="position:absolute;width:18px;height:18px;border-radius:50%;background:#fff;top:3px;transition:right .25s;"></div></div>' +
+            '    </div>' +
+            '    <div style="font-weight:600;margin-bottom:6px;">发送者名字</div>' +
+            '    <input type="text" id="cx-wn-name" maxlength="16" placeholder="留空则用梦角昵称" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;margin-bottom:12px;outline:none;">' +
+            '    <div style="font-weight:600;margin-bottom:6px;">发送者头像</div>' +
+            '    <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">' +
+            '      <div id="cx-wn-avprev" style="width:46px;height:46px;border-radius:50%;overflow:hidden;border:1px solid var(--border-color);background:var(--primary-bg);display:flex;align-items:center;justify-content:center;flex-shrink:0;"></div>' +
+            '      <label style="cursor:pointer;color:var(--accent-color);font-size:12.5px;border:1px solid var(--border-color);border-radius:10px;padding:7px 11px;"><i class="fas fa-image"></i> 换头像<input type="file" id="cx-wn-avfile" accept="image/*" style="display:none;"></label>' +
+            '      <button type="button" id="cx-wn-avreset" class="modal-btn modal-btn-secondary" style="width:auto;padding:7px 11px;font-size:12px;">默认头像</button>' +
+            '    </div>' +
+            '    <div style="font-weight:600;margin-bottom:6px;">消息内容（一行一条，随机发）</div>' +
+            '    <textarea id="cx-wn-msgs" rows="5" placeholder="留空使用默认消息；想说什么就写什么，每行一条" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;line-height:1.6;resize:vertical;outline:none;"></textarea>' +
+            '    <div style="font-size:11px;color:var(--text-secondary);margin-bottom:12px;">每行一句，每次随机挑一条弹出来。</div>' +
+            '    <div style="font-weight:600;margin-bottom:6px;">发送间隔</div>' +
+            '    <select id="cx-wn-int" style="width:100%;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;margin-bottom:12px;">' + intOpts + '</select>' +
+            '    <button id="cx-wn-test" class="modal-btn modal-btn-primary" style="width:100%;margin-bottom:8px;"><i class="fas fa-paper-plane"></i> 立即弹一条试试</button>' +
+            '    <div id="cx-wn-status" style="font-size:12px;color:var(--text-secondary);min-height:18px;line-height:1.6;"></div>' +
+            '    <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border-color);font-size:11px;color:var(--text-secondary);">' +
+            '      只在这个网页开着时才会弹（页面在后台时，回到页面就会补弹）。想完全关掉网页也收，可用设置里的「关掉网页也收消息（微信）」。' +
+            '    </div>' +
+            '  </div>' +
+            '  <div class="modal-buttons"><button id="cx-wn-close" class="modal-btn modal-btn-secondary">关闭</button></div>' +
+            '</div>';
+        document.body.appendChild(m);
+
+        var nameInp = m.querySelector('#cx-wn-name');
+        var msgsInp = m.querySelector('#cx-wn-msgs');
+        var intSel = m.querySelector('#cx-wn-int');
+        var statusEl = m.querySelector('#cx-wn-status');
+
+        // 回填已保存的值
+        nameInp.value = String(lsGet(NAME_KEY, '') || '');
+        msgsInp.value = String(lsGet(MSGS_KEY, '') || '');
+        intSel.value = String(getIntervalMin());
+        if (!intSel.value) intSel.value = '60';
+
+        function paintToggle() {
+            var on = isOn();
+            var p = m.querySelector('#cx-wn-pill'), k = m.querySelector('#cx-wn-knob');
+            if (p) p.style.background = on ? 'var(--accent-color)' : 'var(--border-color)';
+            if (k) k.style.right = on ? '3px' : '23px';
+        }
+        function paintAvatar() {
+            var host = m.querySelector('#cx-wn-avprev');
+            var av = getAvatar(), nm = getName();
+            host.innerHTML = av
+                ? '<img src="' + esc(av) + '" style="width:100%;height:100%;object-fit:cover;">'
+                : '<span style="font-weight:700;font-size:17px;color:#fff;">' + esc(nm.charAt(0)) + '</span>';
+            if (!av) host.style.background = 'var(--accent-color)'; else host.style.background = 'var(--primary-bg)';
+        }
+        paintToggle();
+        paintAvatar();
+
+        m.querySelector('#cx-wn-toggle').addEventListener('click', function () {
+            lsSet(ON_KEY, isOn() ? '0' : '1');
+            paintToggle();
+            if (isOn()) {
+                lsSet(LAST_KEY, '');
+                statusEl.textContent = '已开启，马上给你弹一条预览…';
+                setTimeout(function () { fire(); statusEl.textContent = ''; }, 600);
+            } else {
+                statusEl.textContent = '已关闭网页通知。';
+            }
+        });
+        nameInp.addEventListener('input', function () {
+            lsSet(NAME_KEY, nameInp.value.trim());
+            paintAvatar();
+        });
+        msgsInp.addEventListener('input', function () { lsSet(MSGS_KEY, msgsInp.value); });
+        intSel.addEventListener('change', function () { lsSet(INT_KEY, intSel.value); });
+
+        m.querySelector('#cx-wn-avfile').addEventListener('change', function (e) {
+            var f = (e.target.files || [])[0];
+            if (!f) return;
+            if (f.size > 8 * 1024 * 1024) { statusEl.textContent = '图片太大（>8MB），换一张小一点的吧。'; return; }
+            var reader = new FileReader();
+            reader.onload = function (ev) {
+                try {
+                    var img = new Image();
+                    img.onload = function () {
+                        try {
+                            var size = 160;
+                            var scale = Math.min(1, size / Math.max(img.width, img.height));
+                            var w = Math.max(1, Math.round(img.width * scale));
+                            var h = Math.max(1, Math.round(img.height * scale));
+                            var cv = document.createElement('canvas');
+                            cv.width = w; cv.height = h;
+                            cv.getContext('2d').drawImage(img, 0, 0, w, h);
+                            var url = cv.toDataURL('image/jpeg', 0.85);
+                            lsSet(AVATAR_KEY, url);
+                            paintAvatar();
+                            statusEl.textContent = '头像已更新 ✓';
+                        } catch (err) { statusEl.textContent = '头像处理失败，换一张试试。'; }
+                    };
+                    img.onerror = function () { statusEl.textContent = '图片读取失败，换一张试试。'; };
+                    img.src = ev.target.result;
+                } catch (err) { statusEl.textContent = '图片处理失败。'; }
+            };
+            reader.readAsDataURL(f);
+            e.target.value = '';
+        });
+        m.querySelector('#cx-wn-avreset').addEventListener('click', function () {
+            lsSet(AVATAR_KEY, '');
+            paintAvatar();
+            statusEl.textContent = '已恢复默认头像（用主页里梦角的头像）。';
+        });
+        m.querySelector('#cx-wn-test').addEventListener('click', function () {
+            lsSet(NAME_KEY, nameInp.value.trim());
+            lsSet(MSGS_KEY, msgsInp.value);
+            lsSet(INT_KEY, intSel.value);
+            showBanner(pick(getMsgs()));
+            statusEl.textContent = '已弹出 ✓ 看看页面顶部（点一下卡片会收起来）。';
+        });
+        m.querySelector('#cx-wn-close').addEventListener('click', function () { closeModal(); });
+        m.addEventListener('click', function (e) { if (e.target === m) closeModal(); });
+
+        function closeModal() { try { if (typeof hideModal === 'function') hideModal(m); else m.style.display = 'none'; } catch (e) { m.style.display = 'none'; } }
+    }
+
+    function openModal() {
+        buildModal();
+        var m = document.getElementById('cx-wn-modal');
+        if (!m) return;
+        try { if (typeof showModal === 'function') showModal(m); else m.style.display = 'flex'; } catch (e) { m.style.display = 'flex'; }
+    }
+
+    /* ---------------- 设置入口 ---------------- */
+    function addMenuEntry() {
+        var grid = document.querySelector('#settings-modal .settings-grid');
+        if (grid && !document.getElementById('cx-webnotify-settings')) {
+            var card = document.createElement('div');
+            card.className = 'settings-card';
+            card.id = 'cx-webnotify-settings';
+            card.innerHTML = '<i class="fas fa-bell"></i><span>网页通知</span>';
+            card.addEventListener('click', openModal);
+            grid.appendChild(card);
+        }
+        var list = document.querySelector('#advanced-modal .settings-item-list');
+        if (list && !document.getElementById('cx-webnotify-function')) {
+            var item = document.createElement('div');
+            item.className = 'settings-item';
+            item.id = 'cx-webnotify-function';
+            item.innerHTML = '<i class="fas fa-bell"></i><span>网页消息通知（自定义头像名字）</span>';
+            item.addEventListener('click', openModal);
+            list.appendChild(item);
+        }
+    }
+
+    function boot() {
+        addMenuEntry();
+        setInterval(addMenuEntry, 2000);
+        // 页面打开 6 秒后：若开着且到了时间（或第一次），先弹一条
+        setTimeout(function () { if (isOn() && due()) fire(); }, 6000);
+        setInterval(tick, 30000);
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+
+    global.CXWebNotify = {
+        open: openModal,
+        test: function (text) { showBanner(text || pick(getMsgs())); },
+        show: showBanner,
+        hide: hideBanner
+    };
+})(window);
