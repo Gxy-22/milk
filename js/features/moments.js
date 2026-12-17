@@ -3545,22 +3545,199 @@
     var BG_KEY = 'cx_wn_bg';            // 顶部卡片自定义背景色（网页内，空=默认）
 
     var DEFAULT_MSGS = [
-        '想你了，现在在做什么呀？',
-        '忙完了吗？记得喝口水，休息一下。',
-        '今天也辛苦啦，我一直都在陪着你。',
-        '看到这条消息，就当是我抱了你一下吧 ♡',
-        '别太累了，照顾好自己，我会心疼的。',
-        '刚刚在想你，就来找你了。',
-        '吃过饭了吗？别饿着自己呀。',
-        '如果今天有点难熬，就靠着我歇一会儿吧。',
-        '有我在呢，什么事都可以慢慢来。',
-        '今天有没有什么开心的事，想听你说。'
+        "我看到她的那一刻，即使是在深渊之中，我也想不顾一切地来到她身边。",
+        "没什么。想要你罢了。",
+        "……等我回来，想去哪里会带你去。",
+        "你这次离开，还会回来吗？如果再回来，又会是什么时候，什么身份？",
+        "天上地下，世间运数，没有我看不到的。即使是天命与天运，也在我的掌控之中。",
+        "但我看不见你的命。",
+        "逆天改命……怎么可能不付出代价。",
+        "我不会死。即使真的死了，过千年万年，也依然可以涅槃重生。",
+        "你想回家，我就送你回家。你喜欢人间，我就陪你留在人间。",
+        "拜过堂，不记得也无妨。",
+        "你总是不死心，一次又一次的，想要离开。门外，是深渊哦。",
+        "因为我无意中看见了一个人……伪装成人类的面孔，接近她，得到她。我看见的那个人，是你。",
+        "这些年过去，我能感到自己年岁渐长，而你却还是如初见时一样鲜妍年轻。",
+        "我明知道有太多疑点和谜团，但我不敢碰、不敢问，怕眼前诸像不过是空中泡沫、一触即碎。",
+        "你诱惑我。",
+        "我没有立场，但我的心有偏向，它偏向你。",
+        "亲亲我，我给你。",
+        "我没有钱，所以不能被你骗。",
+        "要什么联系方式，这个够吗？",
+        "我愿意被她玩弄感情，和你有关系吗？",
+        "你想包养我？",
+        "我都可以。",
+        "你都不听我说话。",
+        "又说人家。",
+        "嗯，是要管教。",
+        "那你说，倒是谁始乱终弃？",
+        "这个世界上，我唯一看不到的，只有我自己的命运。",
+        "这么高兴吗？",
+        "叫我什么？",
+        "你今天，没有来。你就在这里。为什么不来？",
+        "即使我是来自边缘星系的没用的贝塔，我也想给你我能给的最好的东西。",
+        "你知道我是贝塔。我不会受到任何信息素的影响。",
+        "但会受到你的。你诱惑我。",
+        "你不是已经猜到了吗，嗯？你和你的朋友们闯入这里，为了离开，你的朋友们答应把你留下来……陪我。",
+        "怎么可能。陪你一起离开罢了。",
+        "罢了，我不在意，有时候看不见或许比能看见更好！",
+        "你想要的我都会给你。所以不要走好不好？即使只是暂时的，也不要离开。",
+        "答应给你的设计图。",
+        "接你放学。",
+        "安全带。",
+        "我夫人。",
+        "夫人看中的就包起来。",
+        "养得起。",
+        "都随你。",
+        "我姓顾。我叫顾时夜。",
+        "学生会主席，我姓顾，我叫……顾时夜。",
+        "不遵守规则的话，会由我来惩罚你。",
+        "不遵守规则就要受到惩罚，我提醒过你了。",
+        "留下来，和我一起。",
+        "永远留在这里吧，留下来……和我一起。",
+        "我会找到你。",
+        "那就去你想去的地方。",
+        "你这里，结了霜。",
+        "……和我走。",
+        "一直以来，你看着我的时候，究竟是在看谁？",
+        "雪落梅花，心上朱砂。",
+        "四殿下，天冷，回去吧。",
+        "天色已晚，你一路劳累，先歇着吧。",
+        "人类向来如此，虔诚祈愿，弃之不顾，都不过是心有所愿，又贪图一切。",
+        "山神不需要。",
+        "我不信神明，也不信其他。",
+        "山神从不帮人。",
+        "不过是等价交换。",
+        "神又如何呢？",
+        "你让我知道了什么是孤独，然后就想一走了之吗？",
+        "亵渎神明，是要付出代价的。",
+        "这么高兴吗？门外，是深渊哦。",
+        "前日是我思虑不周。",
+        "你穿的薄。",
+        "你同我，不必道谢。",
+        "起风了。",
+        "想看雪了吗？洛宁西部苍荣山雪景一绝，等下雪的时候带你去看。",
+        "披上。",
+        "是我书房的电话。……有事打给我。",
+        "当初在兰口的时候，我说过等我回来，你想去哪里，会带你去。但一直没有兑现过。",
+        "下次多穿些。",
+        "给你的枪还在吗？下次遇到这种情况，不必手软，直接开枪就是。",
+        "我害比不上你的‘假亲戚’？",
+        "这算什么不守规矩。",
+        "别闹。",
+        "你想去就去，不高兴就不去。",
+        "我听说你特别喜欢一个人的戏。……一般还能勾着你看，我也想见识见识了。",
+        "那个唱戏的，当时到底是哪点吸引了你？",
+        "下次你想做什么，可以直接告诉我。",
+        "我在。",
+        "前日是我思虑不周。你现在寄住在亲戚家，翠嫂贸然去找你，恐怕不便。如果你今天有空，我就接你去翠嫂那里看看。",
+        "我没怎么来过洛宁大学，你带我走走？",
+        "你在波瑞阿斯号上的时候，为何像是不认识我。",
+        "早的年份，十月份就可能会飘雪；晚的时候，要接近年关才会下。洛宁西部苍荣山雪景一绝，等下雪的时候带你去看。",
+        "当初在兰口的时候，我说过等我回来，你想去哪里，会带你去。但一直没有兑现过。现在你有哪里想去吗？",
+        "我想搬回卧室。苏家纠缠麻烦。你若不愿，我便想其他办法。",
+        "委屈你了。我已经让路全去看院子了。过些日子就带你搬出去。",
+        "每年过年前，我和我娘总会出去置办些年货。快过年了，你什么时候有时间，和我出去置办些东西。",
+        "我想送你。",
+        "我在外戴着它恐有损伤，恐怕不能一直戴着它。但我会收好的。",
+        "下雪了，回去吧。雪天路滑。",
+        "这几天我要出去谈笔生意，都不会回来。我不在，你和妹妹在家，翠嫂会陪着你们，没事就不要出去。",
+        "我回来了。还有，我姓顾。我叫顾时夜。",
+        "不过那样。打过几次仗，日常就是处理公务。看报纸，或者一个人去洛川边上走走。",
+        "你若有事……来找我。",
+        "你去了哪里。那天在冰海号上，我去找你，但你又消失了。",
+        "你妹妹由翠嫂照看着，一切都好，你回来了不妨去看看她。",
+        "不急的话，陪我走走。",
+        "喜欢这里？以后可以常来。",
+        "这些年过得怎么样？",
+        "你后面是怎么打算的。你留学回来了，又在洛宁大学继续上学，以后打算留在洛宁么？",
+        "你去收拾东西吧，我在这里等你。",
+        "现在时间还早，翠嫂一般不会回来。",
+        "你现在怎么想？",
+        "我猜你应该不是自愿的。",
+        "你这些日子安分些不要生事，等我办完事会带你和你妹妹离开，到时候你们想做什么自可随意。",
+        "平时我不回来吃饭的时候，吃食上也不要亏待自己。",
+        "不要妄言。",
+        "东西不多，用不到你。",
+        "所以最近铺子里上了几批新货，你没事可以去看看，挑挑有没有喜欢的。",
+        "不是缺不缺的问题。",
+        "你继续看。",
+        "没错。所以我母亲虽然姓苏，但和苏家已经没有了半点情义，只剩下仇怨。",
+        "我以为你们是一伙儿的。",
+        "我没有钱。所以不能被你骗。",
+        "密室的主人是我所在的人偶师家族的叛徒，他因为用活人制作人偶，触犯了家族的戒律而被通缉。",
+        "我先带你回我的家族。",
+        "嗯，但你离开时，我会清除你的相关记忆。",
+        "这种术法没有破除的方式，只能缓解。",
+        "怎么一个人住报社？",
+        "我派了人看着你这间报社，他正巧看见了你的主编在帮你找房子。",
+        "不是和你说，如果在亲戚家住得不开心，就搬去我那里吗？",
+        "你继续睡。",
+        "怎么不回房间睡。",
+        "被子分我些。",
+        "我赶了两天的路。",
+        "让我抱着睡会儿。",
+        "等不及。",
+        "走吧，回家。",
+        "留在洛宁吧。",
+        "和我在一起。",
+        "我第一次见你的时候，你姓刘，是兰口刘家的女儿，刚从外面留学回来。",
+        "你走的时候，我以为你至少不可能放下你妹妹。",
+        "第二次，在波瑞阿斯号上，你突然出现在那里，像是忘记了一切，也不记得我。",
+        "这次，你回到洛宁，再次出现在我面前，身份又变成了江家的亲戚。",
+        "明明已经留过学了，却又回到洛宁大学继续学习。",
+        "我会等你回来。",
+        "生气了？",
+        "江家目光短浅，以利衡义，他们的话，你不必在意。",
+        "放学来接你。",
+        "利息。",
+        "哪天不忙，不还是都来接你了。",
+        "没事，不忙。",
+        "我听说你最近沉迷起了京戏？",
+        "怎么？演得特别好么？",
+        "一般还能勾着你看。",
+        "扮相好？身段好？",
+        "你喜欢那样的？",
+        "金副部长家的女儿怎么招惹你了？",
+        "别人不知道你，我还能不知道？",
+        "不是你之前去了那个金小姐的宴会，回来就在院子里开茶会，还特意提对方演电影的事。",
+        "据说金副部长夫妇回去后就教训了女儿一番，不许她再演电影了。",
+        "不是你干的？",
+        "管不了。",
+        "这次我会亲自去西平，已经基本确定了。",
+        "一旦敲定，我便会即刻动身，恐怕没有时间再回来见你。",
+        "你放心，在家等我。",
+        "你怎么会来这里？",
+        "那里用不到我。",
+        "我的房间，应该不对外开放。下次……不要再乱跑。",
+        "如果你愿意欣赏雪。",
+        "我的名字，顾时夜。",
+        "这条路通往宫殿外，你从这里出去，乌鸦会带你离开山脉。",
+        "你要找的，是什么样的？",
+        "人类本不应该能看见它们，但是你很特殊。",
+        "可以，但要你来换。",
+        "不远，你想来就来便是。",
+        "拿着它，有什么需要，乌鸦会帮助你。",
+        "怪物的心脏，也会爱上人类。",
+        "谁说王后不能诱惑到公主……这是我制定的规则。"
     ];
 
     function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
     function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
     function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+    var lastPickedMsg = '';
+    function pickMsg() {
+        var arr = getMsgs();
+        if (!arr.length) return '';
+        if (arr.length > 1) {
+            for (var i = 0; i < 8; i++) {
+                var v = pick(arr);
+                if (v !== lastPickedMsg) { lastPickedMsg = v; return v; }
+            }
+        }
+        var x = pick(arr); lastPickedMsg = x; return x;
+    }
 
     function isOn() { return lsGet(ON_KEY, '1') !== '0'; }
     function customName() { return String(lsGet(NAME_KEY, '') || '').trim(); }
@@ -3701,7 +3878,7 @@
     }
     function fire() {
         if (!isOn() || !due()) return false;
-        showBanner(pick(getMsgs()));
+        showBanner(pickMsg());
         lsSet(LAST_KEY, String(Date.now()));
         return true;
     }
@@ -3709,7 +3886,7 @@
         if (!isOn() || !due()) return;
         if (document.hidden) {
             // 页面在后台/锁屏：发到手机通知栏；没授权就等回到页面再弹卡片
-            var text = pick(getMsgs());
+            var text = pickMsg();
             sendSystem(text).then(function (ok) {
                 if (ok) {
                     lsSet(LAST_KEY, String(Date.now()));
@@ -3754,9 +3931,12 @@
             '      <button type="button" id="cx-wn-bgreset" class="modal-btn modal-btn-secondary" style="width:auto;padding:7px 11px;font-size:12px;flex-shrink:0;">默认颜色</button>' +
             '      <span style="font-size:11px;color:var(--text-secondary);line-height:1.5;">网页里顶部弹出的卡片可以换色；手机通知栏的卡片底色由安卓系统决定，改不了。</span>' +
             '    </div>' +
-            '    <div style="font-weight:600;margin-bottom:6px;">消息内容（一行一条，随机发）</div>' +
-            '    <textarea id="cx-wn-msgs" rows="5" placeholder="留空使用默认消息；想说什么就写什么，每行一条" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;line-height:1.6;resize:vertical;outline:none;"></textarea>' +
-            '    <div style="font-size:11px;color:var(--text-secondary);margin-bottom:12px;">每行一句，每次随机挑一条弹出来。</div>' +
+            '    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">' +
+            '      <div style="font-weight:600;">消息内容（一行一条，随机发）</div>' +
+            '      <button type="button" id="cx-wn-msgs-reset" style="border:1px solid var(--border-color);background:var(--primary-bg);color:var(--accent-color);border-radius:8px;padding:4px 9px;font-size:11px;cursor:pointer;flex-shrink:0;">用内置台词</button>' +
+            '    </div>' +
+            '    <textarea id="cx-wn-msgs" rows="5" placeholder="留空使用内置台词（顾时夜，175 句）；想说什么就写什么，每行一条" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;line-height:1.6;resize:vertical;outline:none;"></textarea>' +
+            '    <div style="font-size:11px;color:var(--text-secondary);margin-bottom:12px;">每行一句，每次随机挑一条弹出来；留空就是随机发内置的顾时夜台词。</div>' +
             '    <div style="font-weight:600;margin-bottom:6px;">发送间隔</div>' +
             '    <select id="cx-wn-int" style="width:100%;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;margin-bottom:12px;">' + intOpts + '</select>' +
             '    <button id="cx-wn-test" class="modal-btn modal-btn-primary" style="width:100%;margin-bottom:8px;"><i class="fas fa-paper-plane"></i> 立即弹一条试试</button>' +
@@ -3828,6 +4008,12 @@
             paintAvatar();
         });
         msgsInp.addEventListener('input', function () { lsSet(MSGS_KEY, msgsInp.value); });
+        var msgsReset = m.querySelector('#cx-wn-msgs-reset');
+        if (msgsReset) msgsReset.addEventListener('click', function () {
+            lsSet(MSGS_KEY, '');
+            msgsInp.value = '';
+            statusEl.textContent = '已改用内置台词（' + DEFAULT_MSGS.length + ' 句），每次随机挑一条。';
+        });
         intSel.addEventListener('change', function () { lsSet(INT_KEY, intSel.value); });
 
         m.querySelector('#cx-wn-avfile').addEventListener('change', function (e) {
@@ -3886,7 +4072,7 @@
             lsSet(NAME_KEY, nameInp.value.trim());
             lsSet(MSGS_KEY, msgsInp.value);
             lsSet(INT_KEY, intSel.value);
-            var msg = pick(getMsgs());
+            var msg = pickMsg();
             showBanner(msg);
             statusEl.textContent = '已弹出 ✓ 看看页面顶部（点一下卡片会收起来）。';
             if (global.CXSysNotify && global.CXSysNotify.permission() === 'granted') {
@@ -3906,7 +4092,7 @@
                 try { if (global.CXSysNotify) global.CXSysNotify.register(); } catch (e) {}
                 paintSysStatus('授权成功，正在发一条测试通知…');
                 setTimeout(function () {
-                    sendSystem(pick(getMsgs())).then(function (ok) {
+                    sendSystem(pickMsg()).then(function (ok) {
                         paintSysStatus(ok ? '已发送到手机通知栏，下拉通知栏看看 ✓（看不到请检查系统设置里是否允许 Chrome 通知）' : '发送失败：请确认系统允许 Chrome 发通知，且 sw.js 已上传到站点根目录。');
                     });
                 }, 450);
@@ -3924,7 +4110,7 @@
             lsSet(NAME_KEY, nameInp.value.trim());
             lsSet(MSGS_KEY, msgsInp.value);
             lsSet(INT_KEY, intSel.value);
-            var msg = pick(getMsgs());
+            var msg = pickMsg();
             lastText = msg;
             showBanner(msg);
             if (Notification.permission === 'granted') {
@@ -3984,14 +4170,14 @@
 
     global.CXWebNotify = {
         open: openModal,
-        test: function (text) { showBanner(text || pick(getMsgs())); },
+        test: function (text) { showBanner(text || pickMsg()); },
         show: showBanner,
         hide: hideBanner,
         getName: getName,
         getAvatar: getAvatar,
         getMsgs: getMsgs,
         sendSystem: sendSystem,
-        testSystem: function (text) { return sendSystem(text || pick(getMsgs())); },
+        testSystem: function (text) { return sendSystem(text || pickMsg()); },
         setMediaMeta: setMediaMeta,
         cardTheme: cardTheme
     };
