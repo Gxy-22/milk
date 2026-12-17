@@ -1926,9 +1926,10 @@
     }
 
     var GENERIC_QUESTION = [
-        '唔……你问得这么认真，我得好好想想。',
-        '这个问题，我想先听听你怎么看？',
-        '嗯……你这么一问，我反而更想听你说说你的想法了。'
+        '你问的{q}，我想想……你先跟我说说，你怎么想到问这个的？',
+        '关于{q}呀，我还真得琢磨琢磨，你那边是什么情况？',
+        '{q}这个嘛，我想先听听你的想法，你先说好不好？',
+        '{q}呀，我想想该怎么跟你说，你先讲讲你的看法？'
     ];
     var GENERIC_STATEMENT = [
         '嗯嗯，我在听，你接着说。',
@@ -1971,7 +1972,13 @@
 
     /* 问梦角对“我”的看法/猜测（如“你是觉得我累了吗”） */
     function opinionAboutMe(t) {
+        // 若“你觉得XX怎么样”里的 XX 不是“我/自己”，那是泛指问句（如“你觉得薛之谦怎么样”），
+        // 放行给泛指引擎，别在这里用“觉得你最近挺辛苦”之类兜底岔开话题。
+        var om = String(t).match(/(?:你觉得|你是觉得|你觉着|你认为|你以为|是不是觉得|是不是认为)\s*(.{1,10}?)(?:怎么样|如何|好不好|行不行|吗|嘛|呢|[?？]|$)/);
+        if (om && om[1] && !/(我|自己|咱)/.test(om[1])) return null;
         if (!/(你觉得|你是觉得|你觉着|你认为|你以为|是不是觉得|是不是认为|是觉得|是在觉得|嫌我|讨厌我|烦我|你是在关心|关心我|你是说|是不是说|是在说)/.test(t)) return null;
+        if (/(你觉得|你是觉得|你认为|你以为).{0,3}我.{0,6}(聪明|能干|厉害|棒|优秀|漂亮|好看|可爱|聪明)/.test(t))
+            return ['那当然啦，在我眼里你一直都很聪明。', '当然呀，你这么好还用问吗？'];
         if (/(你觉得|你是觉得|你认为|你以为).{0,3}我.{0,4}(怎么样|如何|好不好|行不行|可以吗)/.test(t))
             return ['我觉得你挺好的呀，认真又温柔，怎么突然这么问？', '在我眼里你一直都很好呀。'];
         if (/(累|辛苦|疲惫|忙坏)/.test(t)) return ['嗯，感觉你今天忙了挺久，想让你歇一歇。', '有点觉得，所以刚刚才想让你坐下来歇会儿。'];
@@ -2048,6 +2055,113 @@
         if (/(云|天空|风景|照片|拍|花|好看)/.test(prev) && /(哪呢|在哪|给我看|让我看|看看|发我|发来|看不到|没看到)/.test(text))
             return ['刚刚在窗外看到的，可惜没法直接递给你，我拍下来给你看呀。', '就在我这边，刚刚拍到了；等会儿发给你，你先想象一下。'];
         return null;
+    }
+
+    /* ============ 泛指问句引擎：接住用户问到的“人/事/物”，多角度回答 ============
+     * 解决“你知道薛之谦吗 / XX是谁 / 你觉得XX怎么样 / 你去过XX吗”这类问题
+     * 掉进 GENERIC_QUESTION 反抛万能句、答非所问的问题。
+     * 思路：抽出话题词 → 识别问法类别 → 用“带话题词”的多角度回复回答。
+     */
+    var STOP_HEAD = /^(请问|那个|这个|嗯|额|呃|那个啥|就是说|我问你|跟你说|你说|你讲)/;
+    function extractTopic(t) {
+        var s = String(t || '').trim().replace(/[?？!！。.~～\s]+$/g, '');
+        var m;
+        // 你知道/认识/听过/了解 XX 吗
+        m = s.match(/^(?:你|您|你们)?(?:知不知道|认不认识|听没听过|有没有听过|有没有见过|知道|认识|听过|听说过|了解|清楚|晓得)\s*(.+)$/);
+        if (m && m[1]) return cleanAsk(m[1]);
+        // 你觉得/认为 XX 怎么样
+        m = s.match(/^(?:你|您)?(?:觉得|认为|感觉|觉着|怎么看|如何看)\s*(.+)$/);
+        if (m && m[1]) return cleanAsk(m[1].replace(/(怎么样|如何|好不好|好不|咋样|怎样)$/, ''));
+        // 你(有)去过/吃过/看过/玩过/用过 XX 吗
+        m = s.match(/^(?:你|您)(?:有没有|有|曾经)?(去过|吃过|看过|玩过|用过|喝过|听过|逛过|读过|用过)\s*(.+)$/);
+        if (m && m[2]) return cleanAsk(m[2]);
+        // XX 是谁 / XX 是什么 / XX 在哪
+        m = s.match(/^(.+?)(是谁|是什么|是啥|是谁|叫什么|在哪里|在哪儿|在哪)$/);
+        if (m && m[1] && !/(你|您|我)/.test(m[1])) return cleanAsk(m[1]);
+        return null;
+    }
+    function cleanAsk(x) {
+        var s = String(x || '');
+        s = s.replace(/(吗|嘛|么|呢|呀|啊|吧|不|没|没有)[?？!！。.~～\s]*$/, '');
+        s = s.replace(STOP_HEAD, '');
+        s = s.replace(/[，,。.!！?？~～\s]+/g, '').trim();
+        // 话题过长多半不是名词，交给别的逻辑
+        if (!s || s.length > 12) return null;
+        return s;
+    }
+
+    // 把话题词填进模板的 {q}
+    function askFill(tpl, topic) {
+        return String(tpl).replace(/\{q\}/g, topic);
+    }
+
+    function askCategory(topic) {
+        if (/(歌手|明星|演员|导演|作家|诗人|医生|老师|同学|朋友|老板|同事)/.test(topic)) return 'person';
+        if (/(歌|歌曲|音乐|电影|电视剧|剧|综艺|动漫|小说|书|游戏|演唱会)/.test(topic)) return 'media';
+        if (/(北京|上海|广州|深圳|成都|杭州|西安|南京|武汉|重庆|天津|苏州|厦门|青岛|云南|海南|西藏|新疆|日本|韩国|美国|法国|巴黎|伦敦|纽约|国家|城市|景区|公园|海边|山|湖|哪里|那儿)/.test(topic)) return 'place';
+        if (/(火锅|奶茶|咖啡|蛋糕|面|米饭|饺子|烧烤|炸鸡|苹果|香蕉|西瓜|草莓|榴莲|茶|可乐|零食|好吃|甜品|冰淇淋)/.test(topic)) return 'food';
+        return 'thing';
+    }
+
+    // 各类别、各问法的多角度回复（每条都带话题词，绝不空泛反抛）
+    var ASK_POOL = {
+        person: {
+            know: ['知道呀，{q}我有印象，你最近在关注这位吗？', '{q}当然知道，你是不是很喜欢？', '认识呀，{q}挺有名的，你怎么突然问起？', '{q}我有听过，你想跟我聊聊吗？'],
+            opinion: ['我觉得{q}挺好的呀，你怎么突然问起？', '{q}嘛，我感觉挺不错的，你很喜欢吗？', '在我看来{q}挺好的，你是不是挺欣赏？'],
+            been: ['{q}我倒是没机会见，你见过吗？跟我说说呗。', '还没见过{q}本人，你是不是见过？']
+        },
+        media: {
+            know: ['知道呀，{q}我有印象，你最近在看吗？', '{q}我听过/看过，你觉得怎么样？', '当然知道{q}，你是想跟我聊这个吗？', '{q}我有印象，你是不是很喜欢？'],
+            opinion: ['我觉得{q}挺好看的呀，你是不是也喜欢？', '{q}嘛，我感觉还不错，你看到哪儿了？', '我觉得{q}挺有意思，你会推荐给我吗？'],
+            been: ['{q}我看过一点，你看到哪里了？', '还没来得及看{q}，好看吗？你给我讲讲。']
+        },
+        place: {
+            know: ['知道呀，{q}我有听过，你打算去吗？', '{q}当然知道，你是不是去过？跟我说说。', '我知道{q}，挺不错的地方，你想去逛逛？', '{q}我有印象，你最近是不是要去？'],
+            opinion: ['我觉得{q}挺好呀，你是想去玩吗？', '{q}嘛，听起来不错，你是不是很向往？', '我觉得{q}值得去看看，你打算什么时候去？'],
+            been: ['{q}我还没去过，你是不是去过？跟我说说好不好玩。', '还没去过{q}，你去了吗？我又羡慕了。']
+        },
+        food: {
+            know: ['知道呀，{q}我有印象，你很想吃对不对？', '{q}当然知道，是不是馋了？', '我知道{q}，好吃吗？你吃过没？', '{q}我有听过，你是不是特别喜欢？'],
+            opinion: ['我觉得{q}应该挺好吃的，你喜欢吗？', '{q}嘛，我看着就不错，你想去吃？', '我觉得{q}挺赞的，你是不是吃过？'],
+            been: ['{q}我还没吃过，你是不是吃过？好吃吗？', '还没尝过{q}，你吃过的话跟我说说味道呗。']
+        },
+        thing: {
+            know: ['知道呀，{q}我有印象，你怎么突然问起？', '{q}我听过，你是不是最近才注意到？', '当然知道{q}，你是想跟我聊这个吗？', '{q}我有听过，你想了解哪方面，我陪你聊。'],
+            opinion: ['我觉得{q}挺好的呀，你怎么看？', '{q}嘛，我感觉还不错，你是不是挺喜欢？', '在我看来{q}挺好的，你为什么会问起？'],
+            been: ['{q}我还没接触过，你是不是了解？跟我说说。', '还没试过{q}，你是过来人呀，教教我？']
+        }
+    };
+
+    function askWhoReply(topic) {
+        return [
+            '{q}呀，你问的是那个人/那个东西吗？我有点印象，你先跟我说说你是在哪儿看到的？',
+            '{q}是谁呀，你这么问我也有点好奇了，你给我讲讲？',
+            '你说{q}？我有听说过，不过不确定是不是你说的那个，你再多说两句？',
+            '{q}嘛，我记得好像挺有名的，你是不是最近才认识它的？'
+        ];
+    }
+
+    // 主入口：能不能接住这个泛指问句？能则返回候选数组，不能返回 null
+    function broadAskReply(t, ctx) {
+        var text = String(t || '').trim();
+        // 这些已有专门分支/属于情感问答，别抢
+        if (/(你|您)?(想我|喜欢我|爱我|怎么了|叫什么|是谁|几岁|多大|在干嘛|在哪|吃了吗|睡了吗)/.test(text)) return null;
+        var topic = extractTopic(text);
+        if (!topic) return null;
+        // 话题指向用户自己/带有“我”的，交给 opinionAboutMe 等情感分支，别用泛指模板
+        if (/(我|自己|咱|咱们)/.test(topic)) return null;
+        // “怎么做/为什么/能不能”是方法或原因类问题，不是问某个具体东西，别当名词
+        if (/^(怎么|如何|为什么|为啥|能不能|可不可以|该不该|要不要)/.test(topic)) return null;
+        var cat = askCategory(topic);
+        var kind = 'know';
+        if (/(怎么样|如何|好不好|好不|咋样|怎样|觉得|认为|感觉|觉着|怎么看)/.test(text)) kind = 'opinion';
+        else if (/(去过|吃过|看过|玩过|用过|喝过|逛过|读过)/.test(text)) kind = 'been';
+        else if (/(是谁|是什么|是啥|是谁|叫什么|在哪里|在哪儿|在哪)$/.test(text.replace(/[?？!！。.~～\s]+$/g, ''))) {
+            var arr0 = askWhoReply(topic).map(function (x) { return askFill(x, topic); });
+            return arr0;
+        }
+        var pool = (ASK_POOL[cat] && ASK_POOL[cat][kind]) || ASK_POOL.thing.know;
+        return pool.map(function (x) { return askFill(x, topic); });
     }
 
     /* 问句优先应答：结合上一句/指向梦角本人的问题，答到点上 */
@@ -2134,6 +2248,11 @@
             if (!prev && /怎么突然|为什么突然/.test(text))
                 return ['没什么，就是突然想到你了。', '就是忽然想跟你说说话呀。'];
         }
+
+        // 泛指问句兜底：抽出话题词、带话题词回答（如“你知道薛之谦吗”）
+        var broad = broadAskReply(text, ctx);
+        if (broad && broad.length) return broad;
+
         return null;
     }
 
@@ -2175,7 +2294,7 @@
             } else if (userText) {
                 var base;
                 if (stripPunct(userText).length <= 1) base = ['嗯？怎么啦？', '怎么了，你说。'];
-                else if (isQ) base = GENERIC_QUESTION;
+                else if (isQ) base = GENERIC_QUESTION.map(function (x) { return fill(x, userText); });
                 else if (/^(没有|没|不是|不|哪有|才不|别|哪里|并不)/.test(String(userText).trim())) base = GENERIC_DENY;
                 else base = GENERIC_STATEMENT;
                 var rest = base.filter(function (x) { return used.indexOf(x) < 0; });
@@ -2210,6 +2329,10 @@
         if (recentSent.length > 12) recentSent.shift();
         return texts[0];
     }
+
+    // 测试钩子：便于本地批量校验回复是否接住话题（不影响正常逻辑）
+    global.__cxBroad = function (u) { try { return broadAskReply(String(u || '').trim(), buildContext(String(u || ''))); } catch (e) { return null; } };
+    global.__cxOneReply = function (u) { try { return buildReplyTexts(String(u || '').trim(), 1, []); } catch (e) { return ['ERR:' + e.message]; } };
 
     /* ---------------- 接管回复逻辑 ---------------- */
     function smartSimulateReply() {
