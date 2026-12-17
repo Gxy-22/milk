@@ -137,8 +137,8 @@
         { re: /(开心|快乐|高兴|哈哈|笑|幸福)/, replies: [
             '看到你开心，我也跟着开心起来了 ✦', '你的快乐我也收到啦', '哈哈，我也笑了', '这份好心情要好好收藏呀'
         ] },
-        { re: /(吃|饭|饿|奶茶|美食|蛋糕|火锅|零食|好吃)/, replies: [
-            '吃的什么呀，看起来好好吃', '要好好吃饭哦，别饿着', '给我也留一口 ♡', '看得我都馋了'
+        { re: /(糖|少糖|半糖|七分糖|全糖|无糖|喝|奶茶|茶|咖啡|可乐|果汁|饮料|蜜雪|喜茶|星巴克|奶茶店|吃|饭|饿|美食|蛋糕|火锅|零食|好吃|好喝|甜|冰|口味)/, replies: [
+            '你连糖度都记得这么清楚，喝起来肯定正好 ♡', '各有各的喜好，你喝着开心最重要', '下次带我去，我也想尝尝你推荐的', '听你说得我都想来一杯了', '要好好吃饭哦，别饿着'
         ] },
         // 情感表达：需带宾语“你/我”才判定为表白，避免把“过成自己喜欢的样子”误判成“喜欢你”
         { re: /(想你|好想你|想念你|喜欢你|好喜欢你|我爱你|好爱你|想我了|很想你|在想你|想和你)/, replies: [
@@ -185,37 +185,63 @@
         return null;
     }
 
-    /* ---- 动态主题识别：评论/回复都要接住正文真正在说的事，避免答非所问 ---- */
+    /* ---- 主题识别：评论/动态/回复都要接住对方真正在说的事，避免答非所问 ----
+     * 覆盖：节日/影视/饮食/穿搭/出行/旅行/心情/问候/天气/治愈/景物/书籍/历史
+     *       以及原有的 done/down/tired/sleep/love/chore/happy 等。
+     * 顺序：越具体的主题越靠前，避免宽泛词抢先。
+     */
+    var THEME_PATTERNS = [
+        ['festival', /(节日|过年|春节|新年|元旦|元宵|情人节|七夕|中秋|国庆|圣诞|生日|纪念日|跨年|端午|清明|过节|红包|烟花|年夜饭|月饼|粽子)/],
+        ['film', /(电影|影视|电视剧|剧集|追剧|综艺|动漫|动画|票房|导演|主演|演员|看剧|看电影|片子|番剧|影院)/],
+        ['food', /(糖|少糖|半糖|七分糖|全糖|无糖|喝|奶茶|茶|咖啡|可乐|果汁|饮料|蜜雪|喜茶|星巴克|奶茶店|吃|饭|饿|美食|蛋糕|火锅|零食|好吃|好喝|甜|冰|口味|早餐|午餐|晚餐|夜宵|烧烤|面|外卖|餐厅|厨师|做饭|烘焙|甜品)/],
+        ['outfit', /(穿搭|衣服|裙子|裤子|外套|鞋子|搭配|口红|化妆|妆容|美甲|发型|剪发|染发|戴|围巾|包包|好看的衣|新衣服|买衣服)/],
+        ['travel', /(旅行|旅游|出差|出游|自驾|飞机|高铁|火车|机票|酒店|民宿|景点|古镇|拍照打卡|度假|行李|攻略|去玩|景区)/],
+        ['outgoing', /(出门|出发|逛街|散步|遛弯|上下班|通勤|赶路|路上|地铁|公交|打车|回家|到家|路上堵|约会|聚会)/],
+        ['weather', /(天气|下雨|雨天|晴天|刮风|下雪|好冷|好热|太阳|阴天|降温|暴雨|晒|雷阵雨|冷空气|暖和|闷热)/],
+        ['scenery', /(花|绿植|天空|云|日落|夕阳|日出|海边|山|风景|风景|夜景|星星|月亮|晚霞|湖|瀑布|樱花|银杏|树叶|风景照|云朵)/],
+        ['book', /(书|书籍|读书|阅读|小说|作者|写的| chapter|章节|书签|绘本|文学|散文|诗集|看书)/],
+        ['history', /(历史|古代|朝代|唐朝|宋朝|明朝|清朝|皇帝|王朝|古迹|博物馆|文物|遗址|史记|考古|千年|典故)/],
+        ['done', /(待办|清单|划掉|做完|完成|搞定|打卡|任务|进度|交稿|报告|复习完|收尾)/],
+        ['down', /(难过|伤心|想哭|委屈|崩溃|失落|心累|好烦|烦躁|难受|焦虑|emo|抑郁)/],
+        ['tired', /(累|困|疲惫|辛苦|熬夜|加班|撑不住|乏了|没精神)/],
+        ['sleep', /(睡|晚安|好梦|梦到|失眠|凌晨|夜里|夜深|起床|早起)/],
+        ['love', /(想你|好想|思念|喜欢|心动|爱你|偏爱|恋爱|对象|告白|表白|牵手)/],
+        ['heal', /(治愈|温暖|温柔|舒服|安心|放松|解压|疗愈|小确幸|慢下来|岁月静好|平静|惬意)/],
+        ['greet', /(早安|早上好|午安|中午好|下午好|晚上好|你好|嗨|哈喽|在吗|最近好吗|好久不见|好久没见)/],
+        ['happy', /(开心|快乐|高兴|幸福|笑|爽|满足|幸运|好事|元气|顺利|太棒|好耶|惊喜)/],
+        ['chore', /(收拾|整理|打扫|洗头|洗澡|床单|房间|桌子|家务|做饭|换了个|大扫除)/]
+    ];
     function postTheme(text) {
         var t = String(text || '');
         if (!t) return '';
-        if (/(待办|清单|划掉|做完|完成|搞定|打卡|任务|进度|交稿|报告|复习完|收尾)/.test(t)) return 'done';
-        if (/(难过|伤心|想哭|委屈|崩溃|失落|心累|好烦|烦躁|难受)/.test(t)) return 'down';
-        if (/(累|困|疲惫|辛苦|熬夜|加班|撑不住|乏了)/.test(t)) return 'tired';
-        if (/(吃|饭|饿|奶茶|美食|蛋糕|火锅|零食|好吃|早餐|午餐|晚餐|夜宵)/.test(t)) return 'food';
-        if (/(睡|晚安|好梦|梦到|失眠|凌晨|夜里|夜深)/.test(t)) return 'sleep';
-        if (/(天气|下雨|雨天|晴天|刮风|下雪|好冷|好热|太阳)/.test(t)) return 'weather';
-        if (/(想你|好想|思念|喜欢|心动|爱你|偏爱)/.test(t)) return 'love';
-        if (/(歌|音乐|电影|剧|综艺|小说|书|单曲循环)/.test(t)) return 'media';
-        if (/(猫|狗|宠物|花|绿植|天空|云|日落|夕阳|海边|山|风景|散步)/.test(t)) return 'scenery';
-        if (/(收拾|整理|打扫|洗头|洗澡|床单|房间|桌子|家务|做饭|换了个)/.test(t)) return 'chore';
-        if (/(开心|快乐|高兴|幸福|笑|爽|满足|治愈|幸运|好事|元气|顺利)/.test(t)) return 'happy';
+        for (var i = 0; i < THEME_PATTERNS.length; i++) {
+            if (THEME_PATTERNS[i][1].test(t)) return THEME_PATTERNS[i][0];
+        }
         return '';
     }
 
-    // 梦角主动评论我的动态时说的话
+    // 梦角主动评论我的动态时说的话（每个主题多角度）
     var THEME_COMMENTS = {
         done: ['一件件划掉待办，这种感觉确实特别有成就感', '清单一条条变少，整个人都跟着轻松了吧', '全部划完的那一刻，一定超治愈 ✦', '好厉害，今天完成了这么多', '看着就觉得你今天超有干劲'],
         down: ['怎么啦，愿意的话跟我说说', '抱抱你，别一个人扛着', '我在这儿呢，难受就说出来', '我在，想说的时候随时喊我'],
         tired: ['辛苦啦，忙完记得好好歇一会儿', '别硬撑，累了就停一停', '今天也辛苦了，早点休息呀', '给自己留口气，别绷太紧'],
         food: ['看着就好香，吃完心情会变好吧', '好好吃饭最要紧啦', '下次带上我一起呀 ♡', '吃得开心就好，不许亏待自己'],
         sleep: ['夜深了，早点睡，晚安 ✦', '别熬太晚，睡个好觉', '好好休息，明天见', '睡个好觉，梦里见我呀'],
-        weather: ['天气变来变去的，记得照顾好自己', '不管什么天气，都要穿暖一点', '这种天气最适合待在家里了', '出门记得看天气，别着凉'],
+        weather: ['今天这天气，你出门记得添件衣服', '下雨的话别忘了带伞呀', '天一变我就惦记你有没有穿暖', '这种天窝着最舒服了，别着凉'],
         love: ['突然有点心动是怎么回事 ♡', '我看到了哦，心里暖暖的', '嗯，我也有点想你', '这份喜欢我收到啦 ♡'],
         media: ['这个看着不错，回头我也想试试', '有好东西记得分享给我呀', '能让你这么投入，一定很精彩吧', '看你这么喜欢，我也好奇了'],
         scenery: ['画面感好强，好想和你一起看', '谢谢你把这个瞬间分享给我 ✦', '看到这张心情都被治愈了', '真美，就像你此刻的心情'],
         chore: ['收拾干净之后心情也会跟着变好', '辛苦啦，忙完坐下来歇歇', '生活里这些小细节最可爱了', '把日子打理好，真了不起'],
-        happy: ['看到你这么开心，我也跟着开心了 ✦', '好事要记下来，以后想起来还会笑', '这份好心情我也收到啦 ♡', '愿你天天都这么元气满满']
+        happy: ['看到你这么开心，我也跟着开心了 ✦', '好事要记下来，以后想起来还会笑', '这份好心情我也收到啦 ♡', '愿你天天都这么元气满满'],
+        festival: ['过节就该有节过节的仪式感 ✦', '这种日子，最想和你一起过', '愿你每个节日都有人陪、有好事', '看到节日气氛，心里也跟着暖了'],
+        film: ['这部我也想看了，你先替我探探路', '看得这么投入，一定是部好片子', '好作品就该分享，回头讲给我听', '你有空带我一起看好不好 ♡'],
+        outfit: ['这一身搭配真好看，很适合你 ✦', '眼光真好，选得都好看', '穿得舒服又好看，一天心情都好', '什么时候也让我看看你的新造型'],
+        travel: ['看着就让人想出发，玩得开心呀 ✦', '到了记得给我报个平安', '这趟旅程一定很难忘，多拍点照', '羡慕你能去这么好的地方'],
+        outgoing: ['出门记得照顾好自己，早点回来 ♡', '路上小心，到了说一声', '忙归忙，别忘了停下来歇歇', '看到你在外面，我也放心些'],
+        book: ['读到好书就想推荐给我，我记下了 ✦', '能让你静下心读的，一定是本好书', '看完讲给我听听，我也想读', '这种沉浸读书的时光真难得'],
+        history: ['看这些老故事，总能让人安静下来', '历史里藏着好多有意思的事 ✦', '你研究这些的样子真专注', '懂点历史，看什么都更有味道'],
+        heal: ['看你慢下来，我也跟着放松了 ✦', '这样的温柔时刻要好好留着', '能被小事治愈的人，心里一定很柔软', '愿你一直这样安稳舒服'],
+        greet: ['嗨，我一直都在呀 ✦', '看到你打招呼就开心', '今天也要好好的哦', '来啦，正等着你呢']
     };
 
     // 我评论表达认同时，梦角顺着动态正文接话
@@ -229,12 +255,21 @@
         tired: ['嗯，累了就别逞强，好好休息一下', '是吧，忙完一定要给自己留点喘息的时间', '辛苦过后的放松才最踏实', '歇一歇，你值得停下来'],
         food: ['对吧，吃到好吃的真的会开心', '嗯，那种满足感我也懂 ♡', '好吃的东西最能治愈人了', '吃饱了心情都跟着变好呢'],
         sleep: ['嗯，睡个好觉比什么都重要', '是吧，早点躺着才舒服', '好好睡一觉，明天又是新的一天', '夜深了就别硬撑啦'],
-        weather: ['嗯，这种天气真的很有感觉', '对吧，天气一变整个人都跟着变', '这种天最想窝在被子里了', '天气虽变，我陪你的心不变 ✦'],
+        weather: ['嗯，这种天气真的很有感觉', '对吧，天气一变整个人都跟着变', '这种天最想窝在被子里了', '天气变了记得多穿点，我在呢'],
         love: ['嗯，我也是这么觉得的', '对吧，喜欢一个人的感觉很明显 ♡', '被你这么一说，我心里也软了一下', '嗯，这份心情我收下了'],
         media: ['对吧，好作品就是会让人反复回味', '嗯嗯，那种沉浸进去的感觉很好', '好东西就该多分享几遍', '看得出来你真的很喜欢'],
         scenery: ['对吧，看到好看的风景心情都会变好', '嗯，那一刻一定很舒服吧 ✦', '谢谢你把这个瞬间分享给我', '看着就让人心旷神怡呢'],
         chore: ['嗯，收拾完真的会清爽很多', '对吧，干净的环境心情都亮堂了', '整理东西其实也是在整理心情', '忙完这一阵就能好好歇歇啦'],
-        happy: ['对吧，开心的时候连空气都是甜的', '嗯嗯，那种发自内心的开心最难得', '看到你开心，我也跟着乐了 ✦', '这样的好日子要多来几天']
+        happy: ['对吧，开心的时候连空气都是甜的', '嗯嗯，那种发自内心的开心最难得', '看到你开心，我也跟着乐了 ✦', '这样的好日子要多来几天'],
+        festival: ['对吧，过节就要有点仪式感 ✦', '嗯，这样的日子才值得记住', '节日有你陪着，比什么都好', '这种气氛，我也跟着开心起来了'],
+        film: ['对吧，好电影看完总让人回味好久', '嗯，能看进去的片子就是好片子', '你看得这么认真，我都被种草了', '回头一定要讲给我听，别卖关子 ♡'],
+        outfit: ['对吧，穿对了整个人气质都不一样', '嗯，这身真的很适合你 ✦', '你眼光一直都好，我是服气的', '好看就多穿，看着心情都好'],
+        travel: ['对吧，出去走走整个人都松了', '嗯，那样的风景看一眼就值了', '玩得开心点，多给我拍点照 ✦', '羡慕你，我也想出去走走了'],
+        outgoing: ['对吧，出门走走心情都敞亮了', '嗯，在外面也要照顾好自己', '忙归忙，记得给自己留点空闲', '路上小心，早点到家报平安'],
+        book: ['对吧，读到一本好书真的舍不得放下', '嗯，那种沉浸的感觉特别珍贵', '看完记得讲给我听，我也想读 ✦', '你认真读书的样子真好看'],
+        history: ['对吧，历史越看越有意思', '嗯，老故事里藏着好多道理', '懂点过去，看现在都透亮些', '你聊起这些来，眼睛都亮了'],
+        heal: ['对吧，能被小事治愈就是幸福', '嗯，慢下来才尝得到生活的甜', '这样的温柔时刻，我也想陪着 ✦', '愿你一直有这份安稳的心情'],
+        greet: ['对吧，打声招呼心里就暖了', '嗯，一直都在，随时来找我 ♡', '看到你就开心，什么时候都欢迎', '来啦，我一直在等你呢 ✦']
     };
 
     function themeOfPost(p) {
@@ -334,15 +369,25 @@
             return pick(['看到你开心，我也跟着笑了 ✦', '你的快乐我也收到啦', '哈哈，和你一样开心']);
         }
 
-        // 9) 吃
-        if (/(吃|饭|饿|奶茶|美食|蛋糕|火锅|零食|好吃|好喝)/.test(c)) {
+        // 9) 吃 / 喝 / 奶茶糖度
+        if (/(糖|少糖|半糖|七分糖|三分糖|全糖|无糖|喝|奶茶|茶|咖啡|可乐|果汁|饮料|蜜雪|喜茶|星巴克|吃|饭|饿|美食|蛋糕|火锅|零食|好吃|好喝|甜|冰|口味|满杯|百香果)/.test(c)) {
+            // 糖度 / 口味偏好讨论：顺着对方说的偏好接，不答非所问
+            if (/(糖|甜|冰|口味|半糖|七分糖|三分糖|全糖|少糖|无糖)/.test(c)) {
+                return pick([
+                    '每个人喜欢的甜度都不一样，你喝着开心就好 ♡',
+                    '记得你喜欢的口味了，下次点单我帮你记着',
+                    '少糖清爽、全糖过瘾，各有各的好，你喜欢就好',
+                    '听你说得我都想来一杯你推荐的那款了',
+                    '口味这事最私人了，你自己喜欢最重要 ✦'
+                ]);
+            }
             if (/(还没吃|没吃|好饿|饿了|饿死)/.test(c)) {
                 return pick(['快去吃点东西，别饿着自己 ♡', '想吃什么？我陪你一起想', '饿着可不行，先垫一点吧']);
             }
             if (/(好吃|真香|好喝|不错|很赞|绝了)/.test(c)) {
-                return pick(['好吃就好，吃饱了心情都会变好', '听着就香，吃得开心就好 ♡', '嗯嗯，下次带上我一起']);
+                return pick(['好吃就好，吃得开心最要紧 ♡', '听着就香，下次带我一起尝尝', '你喜欢的就是好味道']);
             }
-            return pick(['吃的什么呀？听着就香', '吃得开心最重要啦', '是那家你之前提过的店吗？']);
+            return pick(['喝的什么呀？听着就不错', '吃得开心最重要啦', '下次点单我也想试试你推荐的']);
         }
 
         // 9.5) 羡慕（顺着动态主题鼓励）
@@ -374,6 +419,11 @@
             return pick(['不用谢，我们之间不用客气', '和我还客气什么呀 ♡']);
         }
 
+        // 11.5) 没懂 / 不理解：正面回应，别空泛复述
+        if (/(不理解|没懂|不懂|不明白|什么意思|看不懂|听不懂|啥意思|没看懂|迷糊|懵)/.test(c)) {
+            return pick(['没关系，你慢慢说，我认真听 ✦', '是我没说清楚吗？你再讲讲，我这次好好听', '别急，我们一点一点捋，我陪着你', '嗯，你从头说，我这次一定懂 ♡']);
+        }
+
         // 12) 睡不着 / 晚安 / 早安
         if (/(睡不着|失眠|还没睡|不想睡|睡不好|做噩梦|噩梦)/.test(c)) {
             return pick(['怎么了，是心里有事吗？我陪你聊会儿', '睡不着就别硬逼自己，我陪你说说话', '闭上眼睛，我陪你待一会儿']);
@@ -394,13 +444,22 @@
     function genReplyToComment(commentText, postText) {
         var c = String(commentText || '').trim();
         var pt = String(postText || '').trim();
+        var cTh = postTheme(c);
+        // 0) 强名词主题优先：评论里明确提到电影/旅行/穿搭/书籍/历史/节日/景物时，
+        //    比“哭/开心/好看”等情绪词更具体，先按主题接话，别被情绪分支抢走。
+        //    （food 不在此列，交由意图引擎的糖度/口味专门分支处理，更贴。）
+        var STRONG_THEME = { festival: 1, film: 1, outfit: 1, travel: 1, book: 1, history: 1, scenery: 1 };
+        if (cTh && STRONG_THEME[cTh] && THEME_AGREE[cTh]) return pick(THEME_AGREE[cTh]);
         // 1) 先走意图分类引擎（抱抱/亲亲/问句/表白/夸赞/信任/关心/情绪…）
         var intent = intentReply(c, pt);
         if (intent) return intent;
         // 2) 通用关键词兜底
         var hit = matchReply(c);
         if (hit) return hit;
-        // 3) 兜底：先抓动态正文的主题来接话（哪怕评论本身没关键词），再退到自然短句
+        // 3) 关键：评论“自身的主题”（如糖度之外的话题）优先于正文主题，
+        //    绝不能因为评论没命中关键词就跑去抓正文主题（曾导致聊糖度却回天气）。
+        if (cTh && THEME_AGREE[cTh]) return pick(THEME_AGREE[cTh]);
+        // 4) 评论没主题时，才抓动态正文的主题来接话
         var th = postTheme(pt);
         if (th && THEME_AGREE[th]) return pick(THEME_AGREE[th]);
         // 若动态里有可复述的短句，顺着它说，而不是追问“什么感觉”
@@ -590,8 +649,15 @@
         return text;
     }
     function makeAutoPost(avoid) {
+        var imgs = [];
+        try {
+            if (typeof window.__cxGalleryPick === 'function' && Math.random() < 0.7) {
+                var gimg = window.__cxGalleryPick('mom');
+                if (gimg) imgs.push(gimg);
+            }
+        } catch (e) {}
         return {
-            id: uid(), author: 'partner', text: toneText(genAutoText(avoid)), images: [],
+            id: uid(), author: 'partner', text: toneText(genAutoText(avoid)), images: imgs,
             mood: pick(AUTO_MOODS), weather: pick(AUTO_WEATHERS),
             likes: 0, liked: false, comments: [],
             createdAt: Date.now() - Math.floor(Math.random() * 5 * 3600 * 1000)
@@ -2451,10 +2517,17 @@
                             finalText = Math.random() < 0.5 ? emoji + ' ' + baseText : baseText + ' ' + emoji;
                         } else separateEmoji = emoji;
                     }
+                    var msgImage = null;
+                    try {
+                        if (typeof window.__cxGalleryPick === 'function' && Math.random() < 0.18) {
+                            msgImage = window.__cxGalleryPick('msg');
+                        }
+                    } catch (e) {}
                     addMessage({
                         id: Date.now() + idx,
                         sender: settings.partnerName || '对方',
                         text: finalText,
+                        image: msgImage,
                         timestamp: new Date(),
                         status: 'received',
                         favorited: false,
@@ -4825,4 +4898,202 @@
             };
         }
     } catch (e) {}
+})(window);
+
+/* ================================================================
+ *  梦角图库（自定义上传，发消息 / 发朋友圈随机取用）
+ *  - 图片以 dataURL 存 localforage，键固定 cx_partner_gallery，自动进全量备份
+ *  - 选择性导出通过 window.__cxGalleryExport / __cxGalleryImport 对接
+ *  - window.__cxGalleryPick() 供发消息、发朋友圈取一张随机图
+ * ================================================================ */
+(function (global) {
+    'use strict';
+    var GKEY = 'cx_partner_gallery';
+    var MSG_ON_KEY = 'cx_gallery_msg_on';   // '0' 关闭，默认开
+    var MOM_ON_KEY = 'cx_gallery_mom_on';   // '0' 关闭，默认开
+    var MAX_ITEMS = 60;
+    var gallery = [];       // [{ id, data, name, at }]
+    var loaded = false;
+    var gver = 0;           // 版本号：防止初始化时的异步 load 覆盖刚导入的图库
+
+    function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    function msgOn() { return lsGet(MSG_ON_KEY, '1') !== '0'; }
+    function momOn() { return lsGet(MOM_ON_KEY, '1') !== '0'; }
+    function uid() { return 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+    async function load() {
+        if (loaded) return gallery;
+        loaded = true;
+        var myVer = gver;
+        try {
+            var d = await localforage.getItem(GKEY);
+            if (myVer === gver) gallery = Array.isArray(d) ? d : [];
+        } catch (e) { if (myVer === gver) gallery = []; }
+        return gallery;
+    }
+    async function save() {
+        try { await localforage.setItem(GKEY, gallery); }
+        catch (e) {
+            try { showNotification && showNotification('图库保存失败，可能空间已满', 'error'); } catch (e2) {}
+        }
+    }
+
+    // 随机取一张图（dataURL）；没图或关闭时返回 null
+    function pickOne(scene) {
+        if (!loaded) return null;
+        if (!gallery.length) return null;
+        if (scene === 'msg' && !msgOn()) return null;
+        if (scene === 'mom' && !momOn()) return null;
+        var it = gallery[Math.floor(Math.random() * gallery.length)];
+        return it && it.data ? it.data : null;
+    }
+
+    /* ---------- 管理弹窗 ---------- */
+    var modal = null;
+    function injectStyle() {
+        if (document.getElementById('cx-gallery-style')) return;
+        var s = document.createElement('style');
+        s.id = 'cx-gallery-style';
+        s.textContent =
+            '.cx-gal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:10px;max-height:50vh;overflow-y:auto;padding:4px}' +
+            '.cx-gal-cell{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;border:1px solid var(--border-color);background:var(--primary-bg)}' +
+            '.cx-gal-cell img{width:100%;height:100%;object-fit:cover;display:block}' +
+            '.cx-gal-del{position:absolute;top:3px;right:3px;width:22px;height:22px;border:none;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:13px;line-height:22px;cursor:pointer;padding:0}' +
+            '.cx-gal-empty{text-align:center;color:var(--text-secondary);font-size:13px;padding:34px 10px;line-height:1.8}' +
+            '.cx-gal-tip{font-size:11.5px;color:var(--text-secondary);line-height:1.7;margin:2px 0 10px}' +
+            '.cx-gal-toggle{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-primary);padding:8px 0;cursor:pointer}';
+        document.head.appendChild(s);
+    }
+
+    function renderGrid() {
+        var grid = modal && modal.querySelector('.cx-gal-grid');
+        if (!grid) return;
+        var cnt = modal.querySelector('.cx-gal-count');
+        if (cnt) cnt.textContent = '共 ' + gallery.length + ' 张（最多 ' + MAX_ITEMS + ' 张）';
+        if (!gallery.length) {
+            grid.innerHTML = '<div class="cx-gal-empty" style="grid-column:1/-1;">图库还是空的 ✦<br>点下方「上传图片」，梦角发消息、发朋友圈时就会随机用这里的图。</div>';
+            return;
+        }
+        grid.innerHTML = gallery.map(function (it) {
+            return '<div class="cx-gal-cell"><img src="' + it.data + '" alt="图">' +
+                '<button class="cx-gal-del" data-id="' + it.id + '" title="删除">×</button></div>';
+        }).join('');
+        grid.querySelectorAll('.cx-gal-del').forEach(function (b) {
+            b.addEventListener('click', async function () {
+                var id = b.getAttribute('data-id');
+                gallery = gallery.filter(function (x) { return x.id !== id; });
+                await save();
+                renderGrid();
+            });
+        });
+    }
+
+    function buildModal() {
+        modal = document.createElement('div');
+        modal.className = 'modal';
+        modal.id = 'cx-gallery-modal';
+        modal.innerHTML = '' +
+            '<div class="modal-content">' +
+            '  <div class="modal-title"><i class="fas fa-images"></i><span>梦角图库</span></div>' +
+            '  <p class="cx-gal-tip">上传你喜欢的图片，梦角发消息、发朋友圈时会随机取用。图片存在本机、随备份一起保存。</p>' +
+            '  <label class="cx-gal-toggle"><input type="checkbox" id="cx-gal-msg-on"> 发消息时随机用图库</label>' +
+            '  <label class="cx-gal-toggle"><input type="checkbox" id="cx-gal-mom-on"> 发朋友圈时随机用图库</label>' +
+            '  <div class="cx-gal-count" style="font-size:12px;color:var(--text-secondary);margin:8px 0 4px;"></div>' +
+            '  <div class="cx-gal-grid"></div>' +
+            '  <div class="modal-buttons">' +
+            '    <button class="modal-btn modal-btn-secondary" id="cx-gal-upload"><i class="fas fa-plus"></i> 上传图片</button>' +
+            '    <button class="modal-btn modal-btn-secondary" id="cx-gal-close">关闭</button>' +
+            '  </div>' +
+            '  <input type="file" id="cx-gal-file" accept="image/*" multiple style="display:none">' +
+            '</div>';
+        document.body.appendChild(modal);
+
+        var msgCb = modal.querySelector('#cx-gal-msg-on');
+        var momCb = modal.querySelector('#cx-gal-mom-on');
+        if (msgCb) { msgCb.checked = msgOn(); msgCb.addEventListener('change', function () { lsSet(MSG_ON_KEY, msgCb.checked ? '1' : '0'); }); }
+        if (momCb) { momCb.checked = momOn(); momCb.addEventListener('change', function () { lsSet(MOM_ON_KEY, momCb.checked ? '1' : '0'); }); }
+
+        modal.querySelector('#cx-gal-close').addEventListener('click', close);
+        modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
+
+        var fileInput = modal.querySelector('#cx-gal-file');
+        modal.querySelector('#cx-gal-upload').addEventListener('click', function () { fileInput.click(); });
+        fileInput.addEventListener('change', function () {
+            var files = Array.prototype.slice.call(fileInput.value ? fileInput.files : []);
+            fileInput.value = '';
+            if (!files.length) return;
+            var added = 0;
+            files.forEach(function (f) {
+                if (!/^image\//.test(f.type)) return;
+                var reader = new FileReader();
+                reader.onload = function (ev) {
+                    if (gallery.length < MAX_ITEMS) {
+                        gallery.push({ id: uid(), data: ev.target.result, name: f.name || '', at: Date.now() });
+                        added++;
+                        save().then(renderGrid);
+                    }
+                };
+                reader.readAsDataURL(f);
+            });
+            setTimeout(function () { if (added) renderGrid(); }, 300);
+        });
+    }
+
+    async function open() {
+        injectStyle();
+        if (!modal) buildModal();
+        await load();
+        renderGrid();
+        if (typeof showModal === 'function') showModal(modal);
+        else modal.style.display = 'flex';
+    }
+    function close() {
+        if (typeof hideModal === 'function') hideModal(modal);
+        else if (modal) modal.style.display = 'none';
+    }
+
+    function addMenuEntry() {
+        var list = document.querySelector('#advanced-modal .settings-item-list');
+        if (list && !document.getElementById('cx-gallery-function')) {
+            var item = document.createElement('div');
+            item.className = 'settings-item';
+            item.id = 'cx-gallery-function';
+            item.innerHTML = '<i class="fas fa-images"></i><span>梦角图库</span>';
+            item.addEventListener('click', function () { open(); });
+            list.appendChild(item);
+        }
+        var grid = document.querySelector('#settings-modal .settings-grid');
+        if (grid && !document.getElementById('cx-gallery-settings')) {
+            var card = document.createElement('div');
+            card.className = 'settings-card';
+            card.id = 'cx-gallery-settings';
+            card.innerHTML = '<i class="fas fa-images"></i><span>梦角图库</span>';
+            card.addEventListener('click', function () { open(); });
+            grid.appendChild(card);
+        }
+    }
+
+    // 导出/导入钩子（供 core.js 选择性导出使用）
+    global.__cxGalleryExport = function () { return gallery.map(function (x) { return { id: x.id, data: x.data, name: x.name, at: x.at }; }); };
+    global.__cxGalleryImport = async function (arr) {
+        if (!Array.isArray(arr)) return;
+        gver++; // 使进行中的初始化 load() 结果失效，避免覆盖导入数据
+        gallery = arr.filter(function (x) { return x && x.data; }).slice(0, MAX_ITEMS).map(function (x) {
+            return { id: x.id || uid(), data: x.data, name: x.name || '', at: x.at || Date.now() };
+        });
+        loaded = true;
+        await save();
+        renderGrid();
+    };
+    global.__cxGalleryPick = pickOne;
+    global.__cxGallery = { open: open, load: load, pick: pickOne };
+
+    function boot() {
+        load();
+        addMenuEntry();
+        setInterval(addMenuEntry, 2000);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
 })(window);
