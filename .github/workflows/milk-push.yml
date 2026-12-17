@@ -1,11 +1,17 @@
-name: 梦角定时关怀推送
+name: 梦角定时关怀推送（微信版）
 
-# 专属频道 topic: milk-p31ahir8ensosolp64（请勿公开，别人知道就能收到你的推送）
-# 每2小时推送一次（GitHub Actions 使用 UTC 时间；cron 按 UTC 计算）
-# 0 */2 * * *  = UTC 每2小时整点 = 北京时间每2小时（全天12次，含夜间）
+# 通过 Server酱 把消息推送到微信。
+# SendKey 存在仓库 Secrets 里（名称必须是 SERVERCHAN_SENDKEY），公开代码里看不到。
+#
+# Server酱免费额度：每天 5 条。为避免超额，每天推送 4 条（早/中/晚/睡前），
+# 每天留 1 条余量，可在 Actions 页面手动 Run workflow 测试。
+# GitHub 的 cron 用 UTC 时间，北京时间 = UTC + 8
 on:
   schedule:
-    - cron: '0 */2 * * *'
+    - cron: '0 0 * * *'    # 北京 08:00 早安
+    - cron: '30 4 * * *'   # 北京 12:30 午间
+    - cron: '0 11 * * *'   # 北京 19:00 晚间
+    - cron: '0 15 * * *'   # 北京 23:00 睡前
   workflow_dispatch:
 
 jobs:
@@ -81,12 +87,17 @@ jobs:
           print("本次推送:", msg)
           PYEOF
 
-      - name: 发送到手机
+      - name: 发送到微信（Server酱）
+        env:
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
         run: |
+          if [ -z "$SERVERCHAN_SENDKEY" ]; then
+            echo "::error::缺少 SERVERCHAN_SENDKEY：请到仓库 Settings → Secrets and variables → Actions 添加，Name 必须是 SERVERCHAN_SENDKEY"
+            exit 1
+          fi
           MSG=$(cat msg.txt)
-          curl -sS -X POST "https://ntfy.sh/milk-p31ahir8ensosolp64" \
-            -H "Title: 四哥" \
-            -H "Tags: speech_balloon" \
-            -H "Icon: https://github.com/Gxy-22.png" \
-            -H "Actions: view, 打开聊天, https://gxy-22.github.io/milk/, clear=true" \
-            -d "${MSG}"
+          RESP=$(curl -sS -X POST "https://sctapi.ftqq.com/${SERVERCHAN_SENDKEY}.send" \
+            --data-urlencode "title=四哥" \
+            --data-urlencode "desp=${MSG}")
+          echo "Server酱返回: ${RESP}"
+          echo "${RESP}" | grep -q '"code":0' || { echo "::error::发送失败：请检查 SendKey 是否正确，或今日免费额度(每天5条)是否用完"; exit 1; }
