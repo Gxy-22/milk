@@ -1296,7 +1296,7 @@
             replies: ['在的，我一直在呀。', '嗯，我在呢，怎么啦？', '在呀，刚好在想你。']
         },
         {   // 简短应答
-            re: /^(嗯+|哦+|噢+|好+|好吧|行|可以|行吧|收到|ok|okay|知道了|明白了|懂了)[呀啊啦哈！!~～。.\s]*$/i,
+            re: /^(嗯+|哦+|噢+|好+|好的|好吧|行|可以|行吧|收到|ok|okay|知道了|明白了|懂了)([，,、 ]*(嗯+|哦+|好+|好的|好吧|行|可以|行吧|收到|ok|okay))*[呀啊啦哈！!~～。.\s]*$/i,
             replies: ['嗯嗯，我在呢。', '好呀。', '嗯，那就好。', '知道啦。']
         },
         {   // 笑
@@ -1406,8 +1406,24 @@
             test: function (t) { return /(早安|早上好|早呀|早啊|我起床了|起床了)/.test(t); },
             replies: ['早安，今天也要好好的 ✦', '早呀，昨晚睡得好吗？']
         },
+        {   // 睡不着 / 失眠
+            test: function (t) {
+                if (/(你|您).{0,3}(还没睡|没睡|睡不着|失眠)/.test(t)) return false;
+                return /(睡不着|失眠|没睡着|还醒着|还没睡|不想睡|睡不好|做噩梦|噩梦|半夜醒|夜里醒|醒了好几次)/.test(t);
+            },
+            replies: ['怎么了，是心里有事吗？我陪你聊会儿。', '睡不着就别硬逼自己，我陪你说说话。', '闭上眼睛听我说两句，慢慢就会困的。'],
+            follow: ['要不要跟我说说在想什么？', '想听我给你讲点轻松的？']
+        },
+        {   // 刚醒 / 睡醒了
+            test: function (t) {
+                if (/(你|您).{0,2}(醒|睡醒)/.test(t)) return false;
+                if (isQuestion(t)) return false;
+                return /(睡醒了|睡醒啦|刚睡醒|刚醒|醒了|睡醒|我起了)/.test(t);
+            },
+            replies: ['醒啦？睡得还好吗？', '醒了就先缓一缓，别急着起身。', '睡醒啦，有没有做梦呀？']
+        },
         {   // 累 / 困
-            re: /(好累|很累|太累|累死|累了|好困|很困|困死|疲惫|辛苦|加班|熬夜|撑不住|乏了)/,
+            re: /(好累|很累|太累|累死|累了|好困|很困|困了|犯困|困死|疲惫|辛苦|加班|熬夜|撑不住|乏了)/,
             replies: ['辛苦了，先歇一会儿吧。', '听得出来你累了，别硬撑，我陪着你。', '累了就靠一靠我，别自己扛着。'],
             follow: ['今天是不是发生什么了？', '忙完记得早点休息，好不好？']
         },
@@ -1432,9 +1448,9 @@
             re: /(好饿|饿了|饿死|还没吃|没吃饭|没吃东西)/,
             replies: ['那快去吃点东西，别饿着。', '想吃什么？我陪你一起点。', '别硬撑着，先垫垫肚子也好。']
         },
-        {   // 吃了 / 好吃
-            re: /(吃饱了|吃过了|吃了|好吃了|真好吃|好吃|喝了)/,
-            replies: ['吃的什么呀？好吃吗？', '吃饱了就好，心情也会跟着好起来。', '听起来不错，下次带我一个。'],
+        {   // 吃了 / 吃过啦 / 吃饱了
+            re: /(吃饱了|吃饱啦|吃过了|吃过啦|吃过饭了|吃了饭|吃完了|吃完啦|吃好了|吃好啦|吃了|吃啦|吃过|好吃了|真好吃|好吃|喝了|喝啦|刚吃了|刚吃完|已经吃了|已经吃啦|吃早饭了|吃午饭了|吃晚饭了)/,
+            replies: ['吃的什么呀？好吃吗？', '吃饱了就好，心情也会跟着好起来。', '听起来不错，下次带我一个。', '嗯，好好吃饭最重要。'],
             follow: ['你吃的是什么呀？']
         },
         {   // 天气
@@ -1457,6 +1473,21 @@
         {   // 让我陪你说说话 / 随便聊点什么
             re: /(说|聊|讲)(点|些)?什么|陪我(聊|说)|跟我(聊|说)|说说话/,
             replies: ['好啊，你想聊什么都行，我都在听。', '那我们从今天过得怎么样开始？', '嗯，我陪你，你先起个头？']
+        },
+        {   // 出门 / 出发了
+            test: function (t) {
+                if (isQuestion(t)) return false;
+                return /(出门了|我出门了|出发了|我出发了)/.test(t);
+            },
+            replies: ['路上小心，到了跟我说一声。', '好，出门注意安全。', '去吧，我等你回来。']
+        },
+        {   // 到了 / 回来了 / 下班了
+            test: function (t) {
+                if (isQuestion(t)) return false;
+                return /(到啦|到了|到家了|回来了|我回来了|下班了|下班啦|放学了|到学校了|到公司了|到寝室了|到宿舍了)/.test(t);
+            },
+            replies: ['路上辛苦了，到了就好。', '回来啦，先歇一会儿吧。', '好，到了就行，我等着你呢。'],
+            follow: ['今天路上还顺利吗？']
         },
         {   // 分享日常
             re: /(今天|刚刚|刚才|去了|买了|看了|玩了|遇到|做了|出门|逛街|看电影|吃火锅|喝了奶茶)/,
@@ -1592,10 +1623,10 @@
     ];
     var GENERIC_STATEMENT = [
         '嗯嗯，我在听，你接着说。',
-        '然后呢？',
-        '原来是这样呀。',
-        '嗯，我记住了。',
-        '我陪着你呢，继续说吧。'
+        '原来是这样呀，然后呢？',
+        '嗯，我在呢，你慢慢说。',
+        '好呀，然后呢？',
+        '听起来还挺有意思的，还有呢？'
     ];
 
     var recentSent = [];
@@ -1843,88 +1874,6 @@
     window.simulateReply = smartSimulateReply;
     window.CXSmartReply = { simulateReply: smartSimulateReply, oneReply: oneReply, bestMatch: bestMatch };
 
-    /* ---------------- 进场 2 秒后的主动消息 ---------------- */
-    var PROACTIVE = {
-        morning: ['早呀，今天也要顺顺利利的。', '醒来啦？昨晚睡得好吗？', '早，新的一天也要好好照顾自己。'],
-        noon: ['中午啦，吃饭了吗？', '到午饭时间了，别饿着。', '记得好好吃午饭呀。'],
-        afternoon: ['下午好呀，今天过得怎么样？', '下午了，要不要歇一会儿？', '在忙吗？记得喝口水。'],
-        evening: ['你回来啦，今天累不累？', '晚上好呀，今天有发生什么好玩的事吗？', '忙完啦？来跟我说说话。'],
-        night: ['还没睡呀？我陪你待一会儿。', '这么晚还没睡，别熬太久了。', '夜深了，我在这儿陪你。']
-    };
-
-    function pickProactiveText() {
-        var h = new Date().getHours();
-        var pool;
-        if (h >= 5 && h < 11) pool = PROACTIVE.morning;
-        else if (h >= 11 && h < 14) pool = PROACTIVE.noon;
-        else if (h >= 14 && h < 18) pool = PROACTIVE.afternoon;
-        else if (h >= 18 && h < 23) pool = PROACTIVE.evening;
-        else pool = PROACTIVE.night;
-
-        var last = '';
-        try { last = localStorage.getItem('cx_proactive_last') || ''; } catch (e) {}
-        var rest = pool.filter(function (t) { return t !== last; });
-        if (!rest.length) rest = pool;
-        var text = rest[Math.floor(Math.random() * rest.length)];
-        try { localStorage.setItem('cx_proactive_last', text); } catch (e) {}
-        return text;
-    }
-
-    var proactiveDone = false;
-
-    function sendProactiveMessage() {
-        try {
-            if (typeof settings === 'undefined' || !settings) return;
-            if (typeof addMessage !== 'function') return;
-            var text = pickProactiveText();
-            if (typeof window.cxApplyPersonaTone === 'function') {
-                text = window.cxApplyPersonaTone(text);
-            }
-            addMessage({
-                id: Date.now(),
-                sender: settings.partnerName || '对方',
-                text: text,
-                timestamp: new Date(),
-                status: 'received',
-                favorited: false,
-                note: null,
-                type: 'normal'
-            });
-            if (typeof window._sendPartnerNotification === 'function') {
-                window._sendPartnerNotification(settings.partnerName || '对方', text);
-            }
-            if (typeof playSound === 'function') playSound('message');
-        } catch (e) { console.warn('[cx-proactive]', e); }
-    }
-
-    function scheduleProactive() {
-        if (proactiveDone) return;
-        var startedAt = Date.now();
-        (function check() {
-            if (proactiveDone) return;
-            if (Date.now() - startedAt > 120000) return;
-            var splash = document.getElementById('splash-declaration');
-            var splashBlocking = !!(splash && splash.style.display !== 'none' && !splash.classList.contains('splash-fade-out'));
-            var welcome = document.getElementById('welcome-animation');
-            var welcomeBlocking = !!(welcome && welcome.style.display !== 'none' && !welcome.classList.contains('hidden'));
-            var hasChat = document.getElementById('chat-container') && typeof messages !== 'undefined';
-            if (splashBlocking || welcomeBlocking || !hasChat) {
-                setTimeout(check, 350);
-                return;
-            }
-            setTimeout(function () {
-                if (proactiveDone) return;
-                proactiveDone = true;
-                sendProactiveMessage();
-            }, 2000);
-        })();
-    }
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', scheduleProactive);
-    } else {
-        scheduleProactive();
-    }
 })(window);
 
 /* ================================================================
