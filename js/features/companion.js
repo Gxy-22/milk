@@ -1336,8 +1336,8 @@
                 if (typeof messages !== 'undefined') idx = messages.findIndex(function (x) { return String(x.id) === String(id); });
                 if (idx < 0) { notify('原消息未找到', 'error'); return; }
                 var old = messages[idx];
-                // 标记为已改写，保留 id 与原时间戳的新消息
-                old.text = newText + '  〔已改写〕';
+                // 改写后直接显示新文本，不加任何“已改写”标记
+                old.text = newText;
                 if (typeof renderMessages === 'function') renderMessages(true);
                 save();
                 notify('已改写并重新发出 ✎');

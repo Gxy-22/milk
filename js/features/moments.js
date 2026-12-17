@@ -958,7 +958,7 @@
                     '<button class="cx-moments-cedit cx-m-cmt-del" data-act="del-comment" data-cid="' + esc(c.id) + '" title="删除评论"><i class="fas fa-xmark"></i></button>' +
                     '</span>';
                 return '<div class="cx-moments-comment"><span class="cx-moments-ctext"><b>' +
-                    esc(nameOf(c.author)) + '：</b>' + esc(c.text) + (c.editedAt ? ' <span style="opacity:.6;font-size:11px;">(已改)</span>' : '') +
+                    esc(nameOf(c.author)) + '：</b>' + esc(c.text) +
                     '</span>' + tools + '</div>';
             }).join('');
             var commentBox = comments
@@ -975,7 +975,7 @@
                 '    ' + avatarHtml(p.author) +
                 '    <div class="cx-moments-meta">' +
                 '      <span class="cx-moments-name">' + esc(nameOf(p.author)) + '</span>' +
-                '      <span class="cx-moments-time">' + fmtTime(p.createdAt) + (p.editedAt ? ' · 已编辑' : '') + '</span>' +
+                '      <span class="cx-moments-time">' + fmtTime(p.createdAt) + '</span>' +
                 '    </div>' +
                 tools +
                 '  </div>' +
