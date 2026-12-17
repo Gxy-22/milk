@@ -161,7 +161,7 @@ function loadMoreHistory() {
                 inChatAvatarSize: 36,
                 inChatAvatarPosition: 'center',
                 alwaysShowAvatar: false,
-                showPartnerNameInChat: false,
+                showPartnerNameInChat: true,
                 customFontUrl: "", 
         customBubbleCss: "",
         customGlobalCss: "",
@@ -558,6 +558,8 @@ function _tryRecoverFromBackup() {
 }
 
 const saveData = async () => {
+    // 正在恢复备份/导入过程中：禁止用旧内存数据覆盖刚写入的备份内容
+    if (window._blockSaveForRestore) return;
     if (!SESSION_ID) {
         console.warn('[saveData] SESSION_ID 尚未初始化，跳过保存以防数据写入临时 key');
         return;
@@ -1039,14 +1041,15 @@ function createMessageFragment(msg, prevMsg, nextMsg, lastSenderRef) {
         nameLabel.textContent = groupMember.name;
         const isSameSenderGroupForName = lastSenderRef.current === 'group_' + groupMember.name;
         if (!isSameSenderGroupForName) contentWrapper.appendChild(nameLabel);
-    } else if (!groupMember && msg.sender !== 'user' && msg.sender !== null && (settings.showPartnerNameInChat || showPartnerNameInChat)) {
-        const isSameSenderForName = lastSenderRef.current === msg.sender;
-        if (!isSameSenderForName) {
-            const nameLabel = document.createElement('div');
-            nameLabel.className = 'group-sender-name';
-            nameLabel.textContent = settings.partnerName || msg.sender || '对方';
-            contentWrapper.appendChild(nameLabel);
-        }
+    } else if (!groupMember && msg.sender !== null && msg.sender !== undefined && (settings.showPartnerNameInChat || showPartnerNameInChat)) {
+        // 每条消息上方都显示发送者名字（类似微信）
+        const isUserMsg = msg.sender === 'user';
+        const nameLabel = document.createElement('div');
+        nameLabel.className = 'group-sender-name' + (isUserMsg ? ' sender-name-self' : ' sender-name-other');
+        nameLabel.textContent = isUserMsg
+            ? (settings.myName || '我')
+            : (msg.sender || settings.partnerName || '对方');
+        contentWrapper.appendChild(nameLabel);
     }
 
     let messageHTML = '';
@@ -1200,8 +1203,72 @@ function renderMessages(preserveScroll = false) {
     }
 }
 
+/* ---------------- 梦角喊我：消息开头随机加称呼 ---------------- */
+var __cxCallLastPicked = '';
+function cxCallNamesEnabled() {
+    try { return localStorage.getItem('cx_call_on') !== '0'; } catch (e) { return true; }
+}
+function cxCallNamesList() {
+    var raw = '';
+    try { raw = localStorage.getItem('cx_callnames') || ''; } catch (e) {}
+    return String(raw).split(/\r?\n/).map(function (s) { return s.trim(); }).filter(function (s) { return !!s; });
+}
+function cxCallNamesEffective() {
+    var list = cxCallNamesList();
+    if (list.length) return list;
+    var my = '';
+    try { my = String((typeof settings !== 'undefined' && settings && settings.myName) || '').trim(); } catch (e) {}
+    if (!my || my === '我' || my === 'user') return [];
+    return [my];
+}
+function cxApplyCallName(text) {
+    try {
+        if (!cxCallNamesEnabled()) return text;
+        if (typeof text !== 'string') return text;
+        var t = text.trim();
+        if (!t) return text;
+        if (!/[\u4e00-\u9fa5A-Za-z0-9]/.test(t)) return text; // 纯符号/表情不喊
+        var names = cxCallNamesEffective();
+        if (!names.length) return text;
+        for (var i = 0; i < names.length; i++) {
+            if (t.indexOf(names[i]) === 0) return text; // 已经以称呼开头，不重复加
+        }
+        var pickName = names[Math.floor(Math.random() * names.length)];
+        if (names.length > 1) {
+            var guard = 0;
+            while (pickName === __cxCallLastPicked && guard++ < 12) {
+                pickName = names[Math.floor(Math.random() * names.length)];
+            }
+        }
+        __cxCallLastPicked = pickName;
+        var puncts = ['，', '，', '，', '！', '～'];
+        return pickName + puncts[Math.floor(Math.random() * puncts.length)] + t;
+    } catch (e) { return text; }
+}
+window.cxApplyCallName = cxApplyCallName;
+window.CXCallName = {
+    apply: cxApplyCallName,
+    getNames: cxCallNamesList,
+    effectiveNames: cxCallNamesEffective,
+    isOn: cxCallNamesEnabled
+};
+
 const addMessage = (message) => {
     if (!(message.timestamp instanceof Date)) message.timestamp = new Date(message.timestamp);
+    // 梦角发的文字消息：开头随机加一个称呼（用户/系统/图片/特殊消息不加）
+    try {
+        if (message && typeof message.text === 'string' && message.sender &&
+            message.sender !== 'user' && message.sender !== 'system' &&
+            (!message.type || message.type === 'normal')) {
+            var __cxRaw = message.text;
+            var __cxOut = cxApplyCallName(__cxRaw);
+            if (__cxOut && __cxOut !== __cxRaw) {
+                message.text = __cxOut;
+                window.__cxLastCallRaw = __cxRaw;
+                window.__cxLastCallText = __cxOut;
+            }
+        }
+    } catch (e) {}
     
     const container = DOMElements.chatContainer;
     const wasEmpty = messages.length === 0;
@@ -1959,9 +2026,15 @@ function showModal(modalElement, focusElement = null) {
                         exportObj.exportModules.push('themes');
                     }
 
+                    // 导出的一定是此刻内存里的最新数据：记录导出时间和条数，方便核对
+                    exportObj.exportedAt = new Date().toISOString();
+                    exportObj.messageCount = Array.isArray(exportObj.messages) ? exportObj.messages.length : 0;
                     const dataStr = JSON.stringify(exportObj, null, 2);
                     const parts = exportObj.exportModules.join('+');
-                    const fileName = `chat-export-${parts}-${new Date().toISOString().slice(0,10)}.json`;
+                    const nowDt = new Date();
+                    const pad2 = n => String(n).padStart(2, '0');
+                    const stamp = `${nowDt.getFullYear()}-${pad2(nowDt.getMonth() + 1)}-${pad2(nowDt.getDate())}_${pad2(nowDt.getHours())}-${pad2(nowDt.getMinutes())}`;
+                    const fileName = `chat-export-${parts}-${stamp}.json`;
 
                     if (navigator.share && /Mobile|Android|iPhone|iPad/.test(navigator.userAgent)) {
                         const blob = new Blob([dataStr], { type: 'application/json;charset=utf-8' });
@@ -2167,12 +2240,24 @@ function showModal(modalElement, focusElement = null) {
                         if (doThemes   && importedData.customThemes)    customThemes   = importedData.customThemes;
                         if (doThemes   && importedData.stickerLibrary)  stickerLibrary = importedData.stickerLibrary;
 
-                        saveData();
+                        // 先清掉待执行的旧保存定时器，避免旧数据在导入后被写回去
+                        try { if (typeof saveTimeout !== 'undefined') clearTimeout(saveTimeout); } catch (e3) {}
+                        if (doMsgs) {
+                            try { displayedMessageCount = typeof HISTORY_BATCH_SIZE !== 'undefined' ? HISTORY_BATCH_SIZE : 20; } catch (e4) {}
+                        }
                         if (doMsgs && typeof renderMessages === 'function') renderMessages();
                         if (typeof applySettings === 'function') applySettings();
                         updateUI();
                         const count = doMsgs ? `${messages.length} 条消息` : '所选数据';
-                        showNotification(`成功导入${count}`, 'success');
+                        (async function () {
+                            try {
+                                // 等正在进行的旧保存在先，再连续保存两次确保最新数据是最后写入的
+                                await saveData();
+                                await new Promise(r => setTimeout(r, 150));
+                                await saveData();
+                            } catch (e5) { console.warn('导入后保存失败:', e5); }
+                            showNotification(`成功导入${count}`, 'success');
+                        })();
                     };
                 } catch (error) {
                     console.error('导入失败:', error);
@@ -2320,5 +2405,129 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
+/* ================================================================
+ *  梦角喊我 · 设置面板（称呼自定义，多个随机）
+ *  存储：localStorage cx_callnames（一行一个）/ cx_call_on（'0' 关闭）
+ * ================================================================ */
+(function (global) {
+    'use strict';
+    var NAMES_KEY = 'cx_callnames';
+    var ON_KEY = 'cx_call_on';
+    var modalBuilt = false;
 
+    function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+    function buildModal() {
+        if (modalBuilt || document.getElementById('cx-callname-modal')) { modalBuilt = true; return; }
+        modalBuilt = true;
+        var m = document.createElement('div');
+        m.className = 'modal';
+        m.id = 'cx-callname-modal';
+        m.innerHTML = '' +
+            '<div class="modal-content">' +
+            '  <div class="modal-title"><i class="fas fa-comment-dots"></i><span>梦角喊我</span></div>' +
+            '  <div style="max-height:64vh;overflow-y:auto;padding-right:4px;font-size:13px;color:var(--text-primary);line-height:1.7;">' +
+            '    <label style="display:flex;align-items:center;gap:10px;cursor:pointer;background:var(--primary-bg);border:1px solid var(--border-color);border-radius:12px;padding:11px 13px;margin-bottom:12px;">' +
+            '      <input type="checkbox" id="cx-call-on" style="width:17px;height:17px;accent-color:var(--accent-color);flex-shrink:0;">' +
+            '      <span style="flex:1;"><b>梦角发消息时喊我</b><div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">每次梦角发文字消息，开头随机加一个称呼（图片/系统消息不加）</div></span>' +
+            '    </label>' +
+            '    <div style="font-weight:600;margin-bottom:6px;">称呼列表（一行一个，随机挑）</div>' +
+            '    <textarea id="cx-call-names" rows="5" placeholder="每行一个称呼，比如：&#10;宝宝&#10;小笨蛋&#10;老婆&#10;……留空就用「我的昵称」" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;line-height:1.7;resize:vertical;outline:none;"></textarea>' +
+            '    <div style="font-size:11px;color:var(--text-secondary);margin:6px 0 12px;line-height:1.6;">留空时：用你在设置里填的「我的昵称」当作唯一称呼（默认昵称是「我」时不加）。同一个称呼不会连续出现；如果消息本来就以称呼开头，不会重复加。</div>' +
+            '    <div style="display:flex;gap:8px;">' +
+            '      <button type="button" id="cx-call-test" class="modal-btn modal-btn-secondary" style="flex:1;padding:10px 8px;font-size:12.5px;">试一句</button>' +
+            '      <button type="button" id="cx-call-save" class="modal-btn modal-btn-primary" style="flex:1;padding:10px 8px;font-size:12.5px;">保存</button>' +
+            '    </div>' +
+            '    <div id="cx-call-status" style="font-size:11.5px;color:var(--text-secondary);margin-top:10px;min-height:18px;line-height:1.6;"></div>' +
+            '    <div id="cx-call-preview" style="display:none;margin-top:10px;background:var(--secondary-bg);border:1px solid var(--border-color);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--text-primary);"></div>' +
+            '  </div>' +
+            '  <div class="modal-buttons" style="margin-top:12px;">' +
+            '    <button type="button" class="modal-btn modal-btn-secondary" id="cx-call-close" style="width:100%;">关闭</button>' +
+            '  </div>' +
+            '</div>';
+        document.body.appendChild(m);
+
+        var onInp = m.querySelector('#cx-call-on');
+        var namesInp = m.querySelector('#cx-call-names');
+        var statusEl = m.querySelector('#cx-call-status');
+        var previewEl = m.querySelector('#cx-call-preview');
+
+        onInp.checked = lsGet(ON_KEY, '1') !== '0';
+        namesInp.value = lsGet(NAMES_KEY, '');
+
+        onInp.addEventListener('change', function () {
+            lsSet(ON_KEY, onInp.checked ? '1' : '0');
+            statusEl.textContent = onInp.checked ? '已开启：梦角发消息时会喊你 ✓' : '已关闭：梦角发消息不再加称呼。';
+        });
+        namesInp.addEventListener('input', function () {
+            lsSet(NAMES_KEY, namesInp.value);
+            statusEl.textContent = '已自动保存 ✓';
+        });
+        m.querySelector('#cx-call-save').addEventListener('click', function () {
+            lsSet(NAMES_KEY, namesInp.value);
+            lsSet(ON_KEY, onInp.checked ? '1' : '0');
+            var list = (global.CXCallName && global.CXCallName.effectiveNames) ? global.CXCallName.effectiveNames() : [];
+            statusEl.textContent = list.length
+                ? '已保存 ✓ 现在有 ' + list.length + ' 个称呼：' + list.join('、')
+                : '已保存 ✓（称呼列表为空，且「我的昵称」是默认的「我」，所以暂时不会加称呼）';
+        });
+        m.querySelector('#cx-call-test').addEventListener('click', function () {
+            lsSet(NAMES_KEY, namesInp.value);
+            lsSet(ON_KEY, onInp.checked ? '1' : '0');
+            if (!onInp.checked) { statusEl.textContent = '现在是关闭状态，先勾上「梦角发消息时喊我」。'; return; }
+            if (typeof global.cxApplyCallName !== 'function') { statusEl.textContent = '称呼功能未加载，请刷新页面。'; return; }
+            var sample = global.cxApplyCallName('今天过得怎么样？');
+            previewEl.style.display = 'block';
+            previewEl.textContent = '梦角会这样说：' + sample;
+            statusEl.textContent = '试试多次点「试一句」，每次会随机换一个称呼。';
+        });
+        function closeModal() {
+            try { if (typeof hideModal === 'function') hideModal(m); else m.style.display = 'none'; } catch (e) { m.style.display = 'none'; }
+        }
+        m.querySelector('#cx-call-close').addEventListener('click', closeModal);
+        m.addEventListener('click', function (e) { if (e.target === m) closeModal(); });
+    }
+
+    function openModal() {
+        buildModal();
+        var m = document.getElementById('cx-callname-modal');
+        if (!m) return;
+        var onInp = m.querySelector('#cx-call-on');
+        var namesInp = m.querySelector('#cx-call-names');
+        if (onInp) onInp.checked = lsGet(ON_KEY, '1') !== '0';
+        if (namesInp) namesInp.value = lsGet(NAMES_KEY, '');
+        try { if (typeof showModal === 'function') showModal(m); else m.style.display = 'flex'; } catch (e) { m.style.display = 'flex'; }
+    }
+
+    function addEntry() {
+        var grid = document.querySelector('#settings-modal .settings-grid');
+        if (grid && !document.getElementById('cx-callname-settings')) {
+            var card = document.createElement('div');
+            card.className = 'settings-card';
+            card.id = 'cx-callname-settings';
+            card.innerHTML = '<i class="fas fa-comment-dots"></i><span>梦角喊我</span>';
+            card.addEventListener('click', openModal);
+            grid.appendChild(card);
+        }
+        var list = document.querySelector('#advanced-modal .settings-item-list');
+        if (list && !document.getElementById('cx-callname-function')) {
+            var item = document.createElement('div');
+            item.className = 'settings-item';
+            item.id = 'cx-callname-function';
+            item.innerHTML = '<i class="fas fa-comment-dots"></i><span>梦角喊我（自定义多个称呼）</span>';
+            item.addEventListener('click', openModal);
+            list.appendChild(item);
+        }
+    }
+
+    function boot() {
+        addEntry();
+        setInterval(addEntry, 2000);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+
+    global.CXCallNameUI = { open: openModal };
+})(window);
 
