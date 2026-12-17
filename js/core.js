@@ -1950,6 +1950,11 @@ function showModal(modalElement, focusElement = null) {
                             <i class="fas fa-palette" style="color:var(--accent-color);width:16px;text-align:center;"></i>
                             <span>自定义主题配色</span>
                         </label>
+                        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;padding:10px 12px;border:1px solid var(--border-color);border-radius:12px;background:var(--primary-bg);font-size:13px;color:var(--text-primary);transition:border-color 0.2s;">
+                            <input type="checkbox" id="_exp_extra" checked style="accent-color:var(--accent-color);width:15px;height:15px;">
+                            <i class="fas fa-sliders-h" style="color:var(--accent-color);width:16px;text-align:center;"></i>
+                            <span>全部个性化设置 <span style="font-size:11px;color:var(--text-secondary);">主题色·称呼·通知·台词库·图库</span></span>
+                        </label>
                     </div>
                     <div style="display:flex;gap:10px;">
                         <button id="_exp_cancel" style="flex:1;padding:11px;border:1px solid var(--border-color);border-radius:12px;background:none;color:var(--text-secondary);font-size:13px;cursor:pointer;font-family:var(--font-family);">取消</button>
@@ -1972,8 +1977,9 @@ function showModal(modalElement, focusElement = null) {
                 const inclReplies  = !!document.getElementById('_exp_replies')?.checked;
                 const inclAnn      = !!document.getElementById('_exp_ann')?.checked;
                 const inclThemes   = !!document.getElementById('_exp_themes')?.checked;
+                const inclExtra    = !!document.getElementById('_exp_extra')?.checked;
 
-                if (!inclMsgs && !inclSettings && !inclReplies && !inclAnn && !inclThemes) {
+                if (!inclMsgs && !inclSettings && !inclReplies && !inclAnn && !inclThemes && !inclExtra) {
                     showNotification('请至少选择一项导出内容', 'error');
                     return;
                 }
@@ -2024,6 +2030,29 @@ function showModal(modalElement, focusElement = null) {
                         exportObj.customThemes = customThemes;
                         // stickerLibrary 体积较大，这里不再随聊天备份导出
                         exportObj.exportModules.push('themes');
+                    }
+
+                    // “全部个性化设置”：把散落在 localStorage 的 cx_* 等自定义设置一并导出
+                    if (inclExtra) {
+                        var extraStore = {};
+                        try {
+                            // 这些是运行时/缓存/临时键，不需要随设置迁移
+                            var SKIP_LS = /^(BACKUP_V1_|cx_notify_last_text$|cx_notify_recent$|cx_notify_last_auto_ts$|cx_notify_last_seen$|cx_notify_next_auto$|cx_moments_unread$|cx_weather_cache$|cx_weather_date$|cx_holiday_sent$|cx_restore_ok$|splashPledgeSigned|_dgUserSalt)/;
+                            for (var li = 0; li < localStorage.length; li++) {
+                                var lk = localStorage.key(li);
+                                if (!lk || SKIP_LS.test(lk)) continue;
+                                // 只收自定义设置类键：cx_*、dg_*、disabled*、notifEnabled、immersive_mode、pokeSym_* 及主题背景
+                                if (/^(cx_|dg_|disabled|notifEnabled$|immersive_mode$|pokeSym_|customWeather_|dailyGreetingShown$)/.test(lk)) {
+                                    extraStore[lk] = localStorage.getItem(lk);
+                                }
+                            }
+                        } catch (eX) {}
+                        // 图库（localforage）也随个性化设置一起带走
+                        if (typeof window.__cxGalleryExport === 'function') {
+                            try { exportObj.partnerGallery = window.__cxGalleryExport(); } catch (eG) {}
+                        }
+                        exportObj.extraStorage = extraStore;
+                        exportObj.exportModules.push('extra');
                     }
 
                     // 导出的一定是此刻内存里的最新数据：记录导出时间和条数，方便核对
@@ -2158,8 +2187,9 @@ function showModal(modalElement, focusElement = null) {
                     const hasReplies   = importedData.customReplies && Array.isArray(importedData.customReplies);
                     const hasAnn       = importedData.anniversaries && Array.isArray(importedData.anniversaries);
                     const hasThemes    = !!importedData.customThemes || !!importedData.stickerLibrary;
+                    const hasExtra     = !!(importedData.extraStorage && Object.keys(importedData.extraStorage).length) || Array.isArray(importedData.partnerGallery);
 
-                    if (!hasMessages && !hasSettings && !hasReplies && !hasAnn && !hasThemes) {
+                    if (!hasMessages && !hasSettings && !hasReplies && !hasAnn && !hasThemes && !hasExtra) {
                         throw new Error('无效的聊天记录文件（未检测到可识别的数据模块）');
                     }
 
@@ -2187,6 +2217,7 @@ function showModal(modalElement, focusElement = null) {
                                 ${makeRow('_imp_replies', 'fas fa-reply', '字卡回复库', '', hasReplies, false)}
                                 ${makeRow('_imp_ann', 'fas fa-calendar-heart', '纪念日 / 倒计时', '', hasAnn, false)}
                                 ${makeRow('_imp_themes', 'fas fa-palette', '自定义主题配色', '', hasThemes, false)}
+                                ${makeRow('_imp_extra', 'fas fa-sliders-h', '全部个性化设置', '主题色·称呼·通知·台词库·图库', hasExtra, true)}
                             </div>
                             <div style="display:flex;gap:10px;">
                                 <button id="_imp_cancel" style="flex:1;padding:11px;border:1px solid var(--border-color);border-radius:12px;background:none;color:var(--text-secondary);font-size:13px;cursor:pointer;font-family:var(--font-family);">取消</button>
@@ -2209,8 +2240,9 @@ function showModal(modalElement, focusElement = null) {
                         const doReplies  = hasReplies   && !!document.getElementById('_imp_replies')?.checked;
                         const doAnn      = hasAnn       && !!document.getElementById('_imp_ann')?.checked;
                         const doThemes   = hasThemes    && !!document.getElementById('_imp_themes')?.checked;
+                        const doExtra    = hasExtra     && !!document.getElementById('_imp_extra')?.checked;
 
-                        if (!doMsgs && !doSettings && !doReplies && !doAnn && !doThemes) {
+                        if (!doMsgs && !doSettings && !doReplies && !doAnn && !doThemes && !doExtra) {
                             showNotification('请至少选择一项导入内容', 'error');
                             return;
                         }
@@ -2239,6 +2271,17 @@ function showModal(modalElement, focusElement = null) {
                         if (doAnn      && importedData.anniversaries)   anniversaries  = importedData.anniversaries;
                         if (doThemes   && importedData.customThemes)    customThemes   = importedData.customThemes;
                         if (doThemes   && importedData.stickerLibrary)  stickerLibrary = importedData.stickerLibrary;
+                        // 全部个性化设置：恢复 localStorage 自定义键 + 梦角图库
+                        if (doExtra && importedData.extraStorage) {
+                            try {
+                                Object.keys(importedData.extraStorage).forEach(function (ek) {
+                                    localStorage.setItem(ek, importedData.extraStorage[ek]);
+                                });
+                            } catch (eX2) {}
+                        }
+                        if (doExtra && Array.isArray(importedData.partnerGallery) && typeof window.__cxGalleryImport === 'function') {
+                            try { window.__cxGalleryImport(importedData.partnerGallery); } catch (eG2) {}
+                        }
 
                         // 先清掉待执行的旧保存定时器，避免旧数据在导入后被写回去
                         try { if (typeof saveTimeout !== 'undefined') clearTimeout(saveTimeout); } catch (e3) {}
@@ -2256,7 +2299,7 @@ function showModal(modalElement, focusElement = null) {
                                 await new Promise(r => setTimeout(r, 150));
                                 await saveData();
                             } catch (e5) { console.warn('导入后保存失败:', e5); }
-                            showNotification(`成功导入${count}`, 'success');
+                            showNotification(`成功导入${count}` + (doExtra ? '，设置类刷新页面后完全生效' : ''), 'success', 4000);
                         })();
                     };
                 } catch (error) {
