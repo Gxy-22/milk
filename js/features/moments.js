@@ -2686,6 +2686,16 @@
             var name = partnerName() || title || '对方';
             var avatar = icon || partnerAvatar();
             var text = body || '发来一条新消息';
+            // 梦角喊我：通知里的文字也带称呼（和聊天里那条消息保持一致）
+            try {
+                if (typeof global.cxApplyCallName === 'function' && typeof text === 'string' && text) {
+                    if (global.__cxLastCallRaw && text === global.__cxLastCallRaw && global.__cxLastCallText) {
+                        text = global.__cxLastCallText;
+                    } else {
+                        text = global.cxApplyCallName(text) || text;
+                    }
+                }
+            } catch (e) {}
 
             // 站内横幅：不依赖浏览器通知权限，前台也能看到名字+头像
             try {
@@ -2762,107 +2772,6 @@
         testPopup: function () { safeNotify(partnerName(), '这是一条测试消息 ✦', partnerAvatar()); },
         requestPermission: requestNotifPermission
     };
-})(window);
-
-/* ================================================================
- *  关掉网页也能收消息（微信云端推送 · Server酱）· 设置面板
- * ---------------------------------------------------------------
- *  通过 Server酱 把消息推送到微信（不用装任何 App）。
- *  SendKey 只存在 GitHub Secrets（SERVERCHAN_SENDKEY），公开代码里看不到。
- *  定时推送由 GitHub Actions（milk-push.yml）在云端执行，每天 4 条。
- * ================================================================ */
-(function (global) {
-    'use strict';
-
-    var ACTIONS_URL = 'https://github.com/Gxy-22/milk/actions';
-    var mInited = false;
-
-    function buildModal() {
-        if (mInited || document.getElementById('cx-cloud-modal')) { mInited = true; return; }
-        mInited = true;
-        var m = document.createElement('div');
-        m.className = 'modal';
-        m.id = 'cx-cloud-modal';
-        m.innerHTML = '' +
-            '<div class="modal-content">' +
-            '  <div class="modal-title"><i class="fas fa-cloud"></i><span>关掉网页也收消息</span></div>' +
-            '  <div style="max-height:66vh;overflow-y:auto;padding-right:4px;font-size:13px;color:var(--text-primary);line-height:1.7;">' +
-            '    <div style="background:rgba(var(--accent-color-rgb),0.08);border:1px solid rgba(var(--accent-color-rgb),0.2);border-radius:12px;padding:12px 14px;margin-bottom:14px;">' +
-            '      开启后，就算网页完全关掉，梦角也会每天给你发消息，直接推到你<b>微信</b>（微信通知一定会弹出来）。' +
-            '    </div>' +
-
-            '    <div style="font-weight:600;margin-bottom:6px;">① 微信扫码拿 SendKey</div>' +
-            '    <div style="color:var(--text-secondary);font-size:12px;margin-bottom:14px;">' +
-            '      手机打开 <b style="color:var(--accent-color);">sct.ftqq.com</b>，微信扫码登录，在「SendKey」页复制那串 <b>SCT 开头</b> 的字符。' +
-            '    </div>' +
-
-            '    <div style="font-weight:600;margin-bottom:6px;">② 存进 GitHub Secrets（公开代码里看不到）</div>' +
-            '    <div style="color:var(--text-secondary);font-size:12px;margin-bottom:14px;">' +
-            '      打开仓库 <b>Settings → Secrets and variables → Actions</b>，点 <b>New repository secret</b>：<br>' +
-            '      Name 填 <b style="color:var(--accent-color);">SERVERCHAN_SENDKEY</b>，值粘贴那串 SendKey。' +
-            '    </div>' +
-
-            '    <div style="font-weight:600;margin-bottom:6px;">③ 测试一下</div>' +
-            '    <button id="cx-cloud-test" class="modal-btn modal-btn-primary" style="width:100%;margin-bottom:8px;"><i class="fas fa-paper-plane"></i> 打开 Actions 手动运行一次</button>' +
-            '    <div id="cx-cloud-status" style="font-size:12px;color:var(--text-secondary);min-height:18px;"></div>' +
-
-            '    <div style="margin-top:16px;padding-top:12px;border-top:1px dashed var(--border-color);font-size:11.5px;color:var(--text-secondary);">' +
-            '      定时推送由云端免费任务每天 4 条（早 / 中 / 晚 / 睡前）发到微信，免费额度每天 5 条。若收不到，请确认：SendKey 已按名字 <b>SERVERCHAN_SENDKEY</b> 存进 Secrets、推送文件（milk-push.yml）已上传到仓库 <b>.github/workflows/</b> 目录。' +
-            '    </div>' +
-            '  </div>' +
-            '  <div class="modal-buttons"><button id="cx-cloud-close" class="modal-btn modal-btn-secondary">关闭</button></div>' +
-            '</div>';
-        document.body.appendChild(m);
-
-        var testBtn = m.querySelector('#cx-cloud-test');
-        if (testBtn) testBtn.addEventListener('click', function () {
-            var s = m.querySelector('#cx-cloud-status');
-            if (s) s.textContent = '在打开的页面点「Run workflow」→ 再点绿色按钮，几秒后微信就会收到一条测试消息';
-            try { window.open(ACTIONS_URL, '_blank'); } catch (e) {}
-        });
-        var closeBtn = m.querySelector('#cx-cloud-close');
-        if (closeBtn) closeBtn.addEventListener('click', function () {
-            try { hideModal(m); } catch (e) { m.style.display = 'none'; }
-        });
-        m.addEventListener('click', function (e) { if (e.target === m) { try { hideModal(m); } catch (er) { m.style.display = 'none'; } } });
-    }
-
-    function openModal() {
-        buildModal();
-        var m = document.getElementById('cx-cloud-modal');
-        if (!m) return;
-        try { if (typeof showModal === 'function') showModal(m); else m.style.display = 'flex'; } catch (e) { m.style.display = 'flex'; }
-    }
-
-    function addMenuEntry() {
-        var grid = document.querySelector('#settings-modal .settings-grid');
-        if (grid && !document.getElementById('cx-cloud-settings')) {
-            var card = document.createElement('div');
-            card.className = 'settings-card';
-            card.id = 'cx-cloud-settings';
-            card.innerHTML = '<i class="fas fa-cloud"></i><span>关掉也收消息</span>';
-            card.addEventListener('click', openModal);
-            grid.appendChild(card);
-        }
-        var list = document.querySelector('#advanced-modal .settings-item-list');
-        if (list && !document.getElementById('cx-cloud-function')) {
-            var item = document.createElement('div');
-            item.className = 'settings-item';
-            item.id = 'cx-cloud-function';
-            item.innerHTML = '<i class="fas fa-cloud"></i><span>关掉网页也收消息（微信）</span>';
-            item.addEventListener('click', openModal);
-            list.appendChild(item);
-        }
-    }
-
-    function boot() {
-        addMenuEntry();
-        setInterval(addMenuEntry, 2000);
-    }
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-    else boot();
-
-    global.CXCloud = { open: openModal, actionsUrl: ACTIONS_URL };
 })(window);
 
 /* ================================================================
@@ -3992,7 +3901,7 @@
             '    </div>' +
             '    <div id="cx-wn-status" style="font-size:12px;color:var(--text-secondary);min-height:18px;line-height:1.6;"></div>' +
             '    <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border-color);font-size:11px;color:var(--text-secondary);">' +
-            '      只在这个网页开着时才会弹（页面在后台时，回到页面就会补弹）。想完全关掉网页也收，可用设置里的「关掉网页也收消息（微信）」。' +
+            '      只在这个网页开着时才会弹（页面在后台时，回到页面就会补弹）。' +
             '    </div>' +
             '  </div>' +
             '  <div class="modal-buttons"><button id="cx-wn-close" class="modal-btn modal-btn-secondary">关闭</button></div>' +
