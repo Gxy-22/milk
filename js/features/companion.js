@@ -1771,13 +1771,16 @@
         var t = String(m.text || '').replace(/\s+/g, ' ').trim();
         return t.length > 64 ? t.slice(0, 64) + '…' : t;
     }
-    function pickAutoText(date) {
+    function slotKey(date) {
         var h = (date || new Date()).getHours();
-        var pool = h >= 5 && h < 11 ? AUTO_POOL.morning
-            : h >= 11 && h < 14 ? AUTO_POOL.noon
-            : h >= 14 && h < 18 ? AUTO_POOL.afternoon
-            : h >= 18 && h < 23 ? AUTO_POOL.evening
-            : AUTO_POOL.night;
+        return h >= 5 && h < 11 ? 'morning'
+            : h >= 11 && h < 14 ? 'noon'
+            : h >= 14 && h < 18 ? 'afternoon'
+            : h >= 18 && h < 23 ? 'evening'
+            : 'night';
+    }
+    function pickAutoText(date) {
+        var pool = AUTO_POOL[slotKey(date)];
         // 自定义日常消息
         try {
             var nc = (cfg() && cfg().notify) || {};
@@ -1789,10 +1792,18 @@
         } catch (e) {}
         var last = '';
         try { last = localStorage.getItem('cx_notify_last_text') || ''; } catch (e) {}
-        var rest = pool.filter(function (t) { return t !== last; });
+        var recent = [];
+        try { recent = JSON.parse(localStorage.getItem('cx_notify_recent') || '[]') || []; } catch (e) { recent = []; }
+        var rest = pool.filter(function (t) { return t !== last && recent.indexOf(t) < 0; });
+        if (!rest.length) rest = pool.filter(function (t) { return t !== last; });
         if (!rest.length) rest = pool;
         var text = rest[Math.floor(Math.random() * rest.length)];
         try { localStorage.setItem('cx_notify_last_text', text); } catch (e) {}
+        try {
+            recent.push(text);
+            while (recent.length > 8) recent.shift();
+            localStorage.setItem('cx_notify_recent', JSON.stringify(recent));
+        } catch (e) {}
         try { if (typeof window.cxApplyPersonaTone === 'function') text = window.cxApplyPersonaTone(text); } catch (e) {}
         return text;
     }
@@ -1974,18 +1985,29 @@
     }
 
     var NEXT_KEY = 'cx_notify_next_auto';
+    var LAST_AUTO_KEY = 'cx_notify_last_auto_ts';
     function readNext() {
         try { return parseInt(localStorage.getItem(NEXT_KEY) || '0', 10) || 0; } catch (e) { return 0; }
     }
     function writeNext(v) {
         try { localStorage.setItem(NEXT_KEY, String(v)); } catch (e) {}
     }
+    function readLastAuto() {
+        try { return parseInt(localStorage.getItem(LAST_AUTO_KEY) || '0', 10) || 0; } catch (e) { return 0; }
+    }
+    function writeLastAuto(ts) {
+        try { localStorage.setItem(LAST_AUTO_KEY, String(ts || Date.now())); } catch (e) {}
+    }
     // first: 首次启动时更快来一条（1~3 分钟），之后按 10~24 分钟
+    // 两次主动消息之间至少隔 15 分钟，避免刷新/回来时连续发
     function scheduleAuto(first) {
         var ms = first
             ? (1 + Math.random() * 2) * 60000
             : (AUTO_MIN + Math.floor(Math.random() * (AUTO_MAX - AUTO_MIN + 1))) * 60000;
-        nextAutoAt = Date.now() + ms;
+        var base = Date.now();
+        var lastTs = readLastAuto();
+        if (lastTs && base < lastTs + 15 * 60000) base = lastTs + 15 * 60000;
+        nextAutoAt = base + ms;
         writeNext(nextAutoAt);
     }
     function planAuto() {
@@ -2002,8 +2024,11 @@
         // 时间到了：没准备好就等下一轮，不重置时间
         if (!appReady()) return;
         if (!isOn('auto')) { scheduleAuto(false); return; }
+        var lastTs = readLastAuto();
+        if (lastTs && Date.now() - lastTs < 14 * 60000) { scheduleAuto(false); return; }
         var text = pickAutoText(new Date());
         var m = addPartnerMessage(text);
+        writeLastAuto(Date.now());
         scheduleAuto(false);
         if (m) {
             try { m.__cxShown = true; } catch (e) {}
@@ -2032,18 +2057,26 @@
         var now = Date.now();
         var gap = now - lastSeen;
         if (gap < 15 * 60000) return;
+        var lastAuto = readLastAuto();
+        if (lastAuto && now - lastAuto < 15 * 60000) { scheduleAuto(false); return; }
         var count = gap >= 10 * 3600000 ? 4 : gap >= 3 * 3600000 ? 2 : 1;
         waitReady(function () {
             if (!isOn('auto')) return;
             var made = [];
+            var usedSlots = {};
             for (var i = 0; i < count; i++) {
                 var t = lastSeen + gap * (i + 1) / (count + 1) + (Math.random() * 8 - 4) * 60000;
                 t = Math.max(lastSeen + 60000, Math.min(t, now - 60000));
-                var text = pickAutoText(new Date(t));
+                var d = new Date(t);
+                var sk = slotKey(d);
+                if (usedSlots[sk]) continue; // 同一时段只补一条，避免连续几条都说“中午/下午”
+                usedSlots[sk] = 1;
+                var text = pickAutoText(d);
                 var m = addPartnerMessage(text, t);
                 if (m) made.push(m);
             }
             if (!made.length) return;
+            writeLastAuto(now);
             scheduleAuto(false);
             var latest = made[made.length - 1];
             if (document.hidden) { unread = unread.concat(made); sysNotify(latest); return; }
