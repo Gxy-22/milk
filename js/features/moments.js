@@ -590,15 +590,136 @@
         st.sent = st.target;
         autoSetState(st);
         rerender();
+        // 提示：梦角刚发的这几条朋友圈
+        try {
+            var fresh = posts.filter(function (p) { return p.author === 'partner'; }).slice(0, need);
+            if (fresh.length) notifyNewPost(fresh[0]);
+        } catch (e) {}
     }
     function autoPostNow() {
         return load().then(function () {
             var avoid = posts.filter(function (p) { return p.author === 'partner'; }).slice(0, 10).map(function (p) { return p.text; });
             posts.push(makeAutoPost(avoid));
             posts.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
-            return save().then(function () { rerender(); notify('梦角发了一条新动态 ✦', 'success'); });
+            return save().then(function () {
+                rerender();
+                try {
+                    var fresh = posts.filter(function (p) { return p.author === 'partner'; })[0];
+                    if (fresh) notifyNewPost(fresh);
+                } catch (e) {}
+            });
         });
     }
+    /* ================= 梦角发圈提示（前台横幅 + 手机通知栏 + 入口红点） ================= */
+    var UNREAD_KEY = 'cx_moments_unread';
+    var MOMNOTIFY_KEY = 'cx_moments_notify'; // '0' 关闭提示，默认开
+
+    function momNotifyEnabled() {
+        try { var v = localStorage.getItem(MOMNOTIFY_KEY); return v === null ? true : v !== '0'; }
+        catch (e) { return true; }
+    }
+    function unreadCount() {
+        try { return parseInt(localStorage.getItem(UNREAD_KEY) || '0', 10) || 0; } catch (e) { return 0; }
+    }
+    function setUnreadCount(n) {
+        try { localStorage.setItem(UNREAD_KEY, String(n)); } catch (e) {}
+        paintUnread();
+    }
+    function clearUnread() { setUnreadCount(0); }
+
+    // 在朋友圈入口（设置卡片 / 高级功能项）显示未读红点
+    function paintUnread() {
+        var n = unreadCount();
+        ['moments-settings', 'moments-function'].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (!el) return;
+            var badge = el.querySelector('.cx-m-unread');
+            if (n > 0) {
+                if (!badge) {
+                    badge = document.createElement('span');
+                    badge.className = 'cx-m-unread';
+                    badge.style.cssText = 'position:absolute;top:5px;right:7px;min-width:16px;height:16px;line-height:16px;padding:0 4px;border-radius:8px;background:#e74c3c;color:#fff;font-size:10px;font-weight:700;text-align:center;box-shadow:0 2px 6px rgba(231,76,60,.4);pointer-events:none;z-index:2;';
+                    el.appendChild(badge);
+                }
+                badge.textContent = n > 99 ? '99+' : String(n);
+                if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+            } else if (badge) { badge.parentNode.removeChild(badge); }
+        });
+    }
+
+    function postPreview(p) {
+        var t = (p && p.text) ? String(p.text).replace(/\s+/g, ' ').trim() : '';
+        if (!t) return (p && p.images && p.images.length) ? '[图片]' : '分享了一条新动态';
+        return t.length > 40 ? t.slice(0, 40) + '…' : t;
+    }
+
+    // 梦角头像 / 名字：优先用网页通知里自定义的值，回退到朋友圈设置
+    function momentName() {
+        var n = nameOf('partner');
+        try { if (global.CXWebNotify && typeof global.CXWebNotify.getName === 'function') n = global.CXWebNotify.getName() || n; } catch (e) {}
+        return n;
+    }
+    function momentAvatar() {
+        var a = avatarOf('partner');
+        try { if (global.CXWebNotify && typeof global.CXWebNotify.getAvatar === 'function') a = global.CXWebNotify.getAvatar() || a; } catch (e) {}
+        return a;
+    }
+
+    // 前台：顶部横幅（头像+名字+“发了一条新朋友圈”），点击直达朋友圈
+    function showMomentBanner(p) {
+        var name = momentName(), avatar = momentAvatar(), preview = postPreview(p);
+        var el = document.getElementById('cx-moment-banner');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'cx-moment-banner';
+            el.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:50%;transform:translateX(-50%) translateY(-150%);width:92vw;max-width:420px;box-sizing:border-box;display:flex;align-items:center;gap:11px;padding:10px 13px;border-radius:16px;background:var(--secondary-bg,#fff);color:var(--text-primary,#222);box-shadow:0 10px 32px rgba(0,0,0,.24);border:1px solid var(--border-color,#ddd);z-index:100000;transition:transform .38s cubic-bezier(.2,.9,.3,1.1);font-family:var(--font-family);cursor:pointer;';
+            document.body.appendChild(el);
+        }
+        var th = null;
+        try { if (global.CXWebNotify && typeof global.CXWebNotify.cardTheme === 'function') th = global.CXWebNotify.cardTheme(); } catch (e) {}
+        el.style.background = th ? th.bg : 'var(--secondary-bg,#fff)';
+        el.style.color = th ? th.fg : 'var(--text-primary,#222)';
+        el.style.borderColor = th ? th.border : 'var(--border-color,#ddd)';
+        var sub = th ? th.sub : 'var(--text-secondary,#999)';
+        el.innerHTML = '' +
+            (avatar ? '<img src="' + esc(avatar) + '" style="width:38px;height:38px;border-radius:12px;object-fit:cover;flex-shrink:0;">'
+                    : '<div style="width:38px;height:38px;border-radius:12px;background:var(--accent-color);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">' + esc(String(name).slice(0, 1)) + '</div>') +
+            '<div style="min-width:0;flex:1;">' +
+            '<div style="font-size:13px;font-weight:700;line-height:1.35;">' + esc(name) + '</div>' +
+            '<div style="font-size:11.5px;color:' + sub + ';margin:1px 0 2px;">发了一条新朋友圈</div>' +
+            '<div style="font-size:12px;color:' + sub + ';overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(preview) + '</div>' +
+            '</div><i class="fas fa-chevron-right" style="color:' + sub + ';font-size:13px;flex-shrink:0;"></i>';
+        el.onclick = function () { hideMomentBanner(); try { open(); } catch (e) {} };
+        requestAnimationFrame(function () { el.style.transform = 'translateX(-50%) translateY(0)'; });
+        clearTimeout(showMomentBanner._t);
+        showMomentBanner._t = setTimeout(hideMomentBanner, 5200);
+    }
+    function hideMomentBanner() {
+        var el = document.getElementById('cx-moment-banner');
+        if (el) el.style.transform = 'translateX(-50%) translateY(-150%)';
+    }
+
+    // 后台 / 锁屏：手机通知栏（带梦角头像 + 名字）
+    function sendMomentSystem(p) {
+        var name = momentName(), avatar = momentAvatar();
+        var text = '发了一条新朋友圈：' + postPreview(p);
+        try {
+            var wn = global.CXWebNotify;
+            if (wn && typeof wn.sendSystem === 'function') { wn.sendSystem(text, name, avatar); return; }
+        } catch (e) {}
+        try { if (global.CXSysNotify) global.CXSysNotify.show(name, text, { icon: avatar }); } catch (e) {}
+    }
+
+    // 统一入口：新增一条梦角动态后调用
+    function notifyNewPost(p) {
+        if (!momNotifyEnabled()) return;
+        setUnreadCount(unreadCount() + 1);
+        try {
+            if (document.hidden) sendMomentSystem(p);
+            else showMomentBanner(p);
+        } catch (e) {}
+    }
+
     function startAutoPost() {
         setTimeout(checkAutoPost, 3500);
         setInterval(checkAutoPost, 60 * 1000);
@@ -1127,6 +1248,9 @@
                 closeEditor();
                 notify(author === 'partner' ? nameOf('partner') + '发布了一条动态 ✦' : '动态已发布 ✦', 'success');
                 rerender();
+                if (author === 'partner') {
+                    try { notifyNewPost(posts.find(function (x) { return x.id === newId; })); } catch (e) {}
+                }
                 // 自动互动：我发的→梦角点赞+评论；梦角发的→我点赞，不自己评自己
                 setTimeout(function () {
                     var p = posts.find(function (x) { return x.id === newId; });
@@ -1167,6 +1291,7 @@
             '      <i class="fas fa-magic" style="color:var(--accent-color);"></i>' +
             '      <span style="flex:1;min-width:120px;">梦角每天自动发朋友圈（1-3 条）</span>' +
             '      <button id="cx-auto-toggle" class="cx-moments-btn" style="padding:5px 12px;font-size:12px;"></button>' +
+            '      <button id="cx-momnotify-toggle" class="cx-moments-btn" style="padding:5px 12px;font-size:12px;"></button>' +
             '      <button id="cx-auto-test" class="cx-moments-btn" style="padding:5px 12px;font-size:12px;">立刻发一条</button>' +
             '    </div>' +
             '    <div class="cx-moments-toolbar">' +
@@ -1208,6 +1333,15 @@
                 if (on) checkAutoPost();
                 notify(on ? '已开启：梦角每天会自动发朋友圈' : '已关闭自动发圈', 'success');
             });
+            var ntf = autoBar.querySelector('#cx-momnotify-toggle');
+            function paintNtf() { if (ntf) ntf.textContent = momNotifyEnabled() ? '提醒已开' : '提醒已关'; }
+            paintNtf();
+            if (ntf) ntf.addEventListener('click', function () {
+                var on = !momNotifyEnabled();
+                try { localStorage.setItem(MOMNOTIFY_KEY, on ? '1' : '0'); } catch (e) {}
+                paintNtf();
+                notify(on ? '已开启：梦角发圈会提示你' : '已关闭发圈提示', 'success');
+            });
             var testBtn = autoBar.querySelector('#cx-auto-test');
             if (testBtn) testBtn.addEventListener('click', function () { autoPostNow(); });
         }
@@ -1224,6 +1358,7 @@
             var modal = document.getElementById('cx-moments-modal');
             refreshFilters(modal);
             renderList(modal);
+            clearUnread();
             if (typeof showModal === 'function') showModal(modal);
             else modal.style.display = 'flex';
         });
@@ -1268,6 +1403,7 @@
             card.addEventListener('click', function () { open(); });
             grid.appendChild(card);
         }
+        try { paintUnread(); } catch (e) {}
     }
 
     function init() {
@@ -1301,6 +1437,8 @@
         exportPosts: exportPosts,
         autoPostNow: autoPostNow,
         checkAutoPost: checkAutoPost,
+        testNotify: function () { notifyNewPost({ text: '这是一条测试朋友圈动态，看看提示效果 ✦' }); },
+        clearUnread: clearUnread,
         _genPostComment: genPostComment,
         _genReplyToComment: genReplyToComment
     };
