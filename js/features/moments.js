@@ -3539,6 +3539,7 @@
     var NAME_KEY = 'cx_wn_name';        // 自定义名字（空=用梦角昵称）
     var AVATAR_KEY = 'cx_wn_avatar';    // 自定义头像 dataURL（空=用主页头像）
     var MSGS_KEY = 'cx_wn_msgs';        // 自定义消息，一行一条（空=用默认）
+    var EXTRA_KEY = 'cx_wn_extra';      // 随时追加的句子，一行一条（空=没加过）
     var INT_KEY = 'cx_wn_interval';     // 间隔分钟（默认 60）
     var LAST_KEY = 'cx_wn_last';        // 上次弹窗时间戳
     var lastText = '';                  // 最近一条消息（给媒体通知卡片用）
@@ -3756,10 +3757,41 @@
         return '';
     }
     function getAvatar() { return String(lsGet(AVATAR_KEY, '') || '').trim() || defaultAvatar(); }
+    function splitLines(raw) {
+        return String(raw || '').split(/\r?\n/).map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; });
+    }
+    function getCustomLines() { return splitLines(lsGet(MSGS_KEY, '') || ''); }
+    function getExtra() { return splitLines(lsGet(EXTRA_KEY, '') || ''); }
     function getMsgs() {
-        var raw = String(lsGet(MSGS_KEY, '') || '');
-        var lines = raw.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 0; });
-        return lines.length ? lines : DEFAULT_MSGS;
+        var lines = getCustomLines();
+        var base = lines.length ? lines : DEFAULT_MSGS;
+        var extra = getExtra();
+        var out = [], seen = {};
+        base.concat(extra).forEach(function (x) {
+            if (!seen[x]) { seen[x] = 1; out.push(x); }
+        });
+        return out;
+    }
+    function addExtra(text) {
+        var incoming = splitLines(text);
+        if (!incoming.length) return { added: 0, dup: 0, total: getMsgs().length };
+        var have = getMsgs();
+        var extra = getExtra();
+        var added = 0, dup = 0;
+        incoming.forEach(function (x) {
+            if (have.indexOf(x) >= 0 || extra.indexOf(x) >= 0) { dup++; return; }
+            extra.push(x); have.push(x); added++;
+        });
+        lsSet(EXTRA_KEY, extra.join('\n'));
+        return { added: added, dup: dup, total: getMsgs().length };
+    }
+    function removeExtra(index) {
+        var extra = getExtra();
+        if (index >= 0 && index < extra.length) {
+            extra.splice(index, 1);
+            lsSet(EXTRA_KEY, extra.join('\n'));
+        }
+        return extra.length;
     }
     function getIntervalMin() { var n = parseInt(lsGet(INT_KEY, '60'), 10); if (!n || n < 1) n = 60; return n; }
 
@@ -3937,6 +3969,15 @@
             '    </div>' +
             '    <textarea id="cx-wn-msgs" rows="5" placeholder="留空使用内置台词（顾时夜，175 句）；想说什么就写什么，每行一条" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;line-height:1.6;resize:vertical;outline:none;"></textarea>' +
             '    <div style="font-size:11px;color:var(--text-secondary);margin-bottom:12px;">每行一句，每次随机挑一条弹出来；留空就是随机发内置的顾时夜台词。</div>' +
+            '    <div style="background:var(--primary-bg);border:1px solid var(--border-color);border-radius:12px;padding:10px 12px;margin-bottom:12px;">' +
+            '      <div style="font-weight:600;margin-bottom:6px;">随时加一句</div>' +
+            '      <div style="display:flex;gap:8px;">' +
+            '        <input type="text" id="cx-wn-addinp" maxlength="120" placeholder="写一句新台词，比如：想你了。" autocomplete="off" style="flex:1;min-width:0;box-sizing:border-box;padding:9px 11px;border:1px solid var(--border-color);border-radius:10px;background:var(--secondary-bg);color:var(--text-primary);font-size:13px;outline:none;">' +
+            '        <button type="button" id="cx-wn-addbtn" class="modal-btn modal-btn-primary" style="width:auto;padding:9px 14px;font-size:12.5px;flex-shrink:0;">加一句</button>' +
+            '      </div>' +
+            '      <div style="font-size:11px;color:var(--text-secondary);margin-top:6px;">写一句点「加一句」（或按回车），就追加进随机池，随时可点 × 删掉；不用改上面的列表。</div>' +
+            '      <div id="cx-wn-extra-list" style="margin-top:8px;font-size:11.5px;color:var(--text-secondary);line-height:1.6;"></div>' +
+            '    </div>' +
             '    <div style="font-weight:600;margin-bottom:6px;">发送间隔</div>' +
             '    <select id="cx-wn-int" style="width:100%;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;margin-bottom:12px;">' + intOpts + '</select>' +
             '    <button id="cx-wn-test" class="modal-btn modal-btn-primary" style="width:100%;margin-bottom:8px;"><i class="fas fa-paper-plane"></i> 立即弹一条试试</button>' +
@@ -3960,6 +4001,8 @@
 
         var nameInp = m.querySelector('#cx-wn-name');
         var msgsInp = m.querySelector('#cx-wn-msgs');
+        var addInp = m.querySelector('#cx-wn-addinp');
+        var extraListEl = m.querySelector('#cx-wn-extra-list');
         var intSel = m.querySelector('#cx-wn-int');
         var statusEl = m.querySelector('#cx-wn-status');
         var sysStatusEl = m.querySelector('#cx-wn-sys-status');
@@ -4007,12 +4050,65 @@
             lsSet(NAME_KEY, nameInp.value.trim());
             paintAvatar();
         });
-        msgsInp.addEventListener('input', function () { lsSet(MSGS_KEY, msgsInp.value); });
+        function renderExtra() {
+            if (!extraListEl) return;
+            var extra = getExtra();
+            var customCount = getCustomLines().length;
+            var total = getMsgs().length;
+            var html = '<div>当前随机池共 <b style="color:var(--text-primary);">' + total + '</b> 句（内置 ' + DEFAULT_MSGS.length + ' 句' +
+                (customCount ? ' · 自定义 ' + customCount + ' 句' : '') +
+                (extra.length ? ' · 你加的 ' + extra.length + ' 句' : '') + '）</div>';
+            if (!extra.length) {
+                html += '<div style="margin-top:4px;">还没有自己加的句子；在上面写一句，每次自动弹就会从里面随机挑。</div>';
+            } else {
+                html += '<div style="margin-top:6px;display:flex;flex-direction:column;gap:5px;">';
+                extra.forEach(function (s, i) {
+                    html += '<div style="display:flex;align-items:flex-start;gap:8px;background:var(--secondary-bg);border:1px solid var(--border-color);border-radius:8px;padding:5px 8px;">' +
+                        '<span style="flex:1;min-width:0;word-break:break-word;color:var(--text-primary);">' + esc(s) + '</span>' +
+                        '<button type="button" data-idx="' + i + '" class="cx-wn-extra-del" title="删掉这句" style="border:none;background:none;color:var(--text-secondary);font-size:15px;line-height:1;cursor:pointer;padding:0 2px;flex-shrink:0;">×</button>' +
+                        '</div>';
+                });
+                html += '</div>';
+            }
+            extraListEl.innerHTML = html;
+            var dels = extraListEl.querySelectorAll('.cx-wn-extra-del');
+            for (var k = 0; k < dels.length; k++) {
+                dels[k].addEventListener('click', function () {
+                    var idx = parseInt(this.getAttribute('data-idx'), 10);
+                    removeExtra(idx);
+                    renderExtra();
+                    statusEl.textContent = '已删掉这句（随机池还剩 ' + getMsgs().length + ' 句）。';
+                });
+            }
+        }
+        function doAddExtra() {
+            if (!addInp) return;
+            var val = addInp.value;
+            if (!String(val || '').trim()) { statusEl.textContent = '先写一句台词再点「加一句」。'; return; }
+            var res = addExtra(val);
+            if (res.added > 0) {
+                addInp.value = '';
+                statusEl.textContent = '已加入 ' + res.added + ' 句 ✓ 现在随机池共 ' + res.total + ' 句。' + (res.dup ? '（' + res.dup + ' 句重复的已跳过）' : '');
+            } else {
+                statusEl.textContent = '这几句都已经在台词池里了，没有重复添加。';
+            }
+            renderExtra();
+        }
+        if (addInp) {
+            addInp.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); doAddExtra(); }
+            });
+        }
+        var addBtn = m.querySelector('#cx-wn-addbtn');
+        if (addBtn) addBtn.addEventListener('click', doAddExtra);
+        renderExtra();
+        msgsInp.addEventListener('input', function () { lsSet(MSGS_KEY, msgsInp.value); renderExtra(); });
         var msgsReset = m.querySelector('#cx-wn-msgs-reset');
         if (msgsReset) msgsReset.addEventListener('click', function () {
             lsSet(MSGS_KEY, '');
             msgsInp.value = '';
-            statusEl.textContent = '已改用内置台词（' + DEFAULT_MSGS.length + ' 句），每次随机挑一条。';
+            renderExtra();
+            statusEl.textContent = '已改用内置台词（含你加的 ' + getExtra().length + ' 句，共 ' + getMsgs().length + ' 句），每次随机挑一条。';
         });
         intSel.addEventListener('change', function () { lsSet(INT_KEY, intSel.value); });
 
@@ -4176,6 +4272,9 @@
         getName: getName,
         getAvatar: getAvatar,
         getMsgs: getMsgs,
+        getExtra: getExtra,
+        addExtra: addExtra,
+        removeExtra: removeExtra,
         sendSystem: sendSystem,
         testSystem: function (text) { return sendSystem(text || pickMsg()); },
         setMediaMeta: setMediaMeta,
