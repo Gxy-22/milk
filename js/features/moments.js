@@ -15,9 +15,14 @@
 
     var STORE_KEY = 'moments';
     var MAX_IMAGES = 9;
-    var MAX_IMG_BYTES = 5 * 1024 * 1024;
+    var MAX_IMG_BYTES = 50 * 1024 * 1024;    // 原图放宽到 50MB，存入前会自动压缩
     var MAX_VIDEOS = 3;
     var MAX_VIDEO_BYTES = 20 * 1024 * 1024; // 视频较大，放宽到 20MB；仍存本地、随备份走
+    var MAX_IMG_SIDE = 2560;                 // 压缩后最长边（像素）
+    var IMG_TARGET_CHARS = 2.4 * 1024 * 1024; // 单张压缩后 dataURL 字符上限（约 1.8MB 文件）
+    var IMG_QUALITY_START = 0.86;
+    var IMG_QUALITY_MIN = 0.55;
+    var IMG_KEEP_BYTES = 700 * 1024;         // 不超过 700KB 的小图直接保留原图
 
     var posts = [];          // 当前动态列表
     var filter = 'all';      // all | me | partner
@@ -30,6 +35,111 @@
             .replace(/&/g, '&amp;').replace(/</g, '&lt;')
             .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
+
+    /* ---------------- 图片压缩：放宽原图限制，控制落盘体积 ---------------- */
+    function readFileAsDataURL(file) {
+        return new Promise(function (resolve, reject) {
+            var reader = new FileReader();
+            reader.onload = function (ev) { resolve(ev.target.result); };
+            reader.onerror = function () { reject(new Error('读取文件失败')); };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    function loadImageFile(file) {
+        return new Promise(function (resolve, reject) {
+            var url = URL.createObjectURL(file);
+            var img = new Image();
+            img.onload = function () { resolve({ img: img, url: url }); };
+            img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('decode')); };
+            img.src = url;
+        });
+    }
+
+    function canvasToJpeg(cv, quality) {
+        var c2 = document.createElement('canvas');
+        c2.width = cv.width; c2.height = cv.height;
+        var x = c2.getContext('2d');
+        x.fillStyle = '#ffffff'; // 透明区域铺白，避免 JPEG 变黑块
+        x.fillRect(0, 0, c2.width, c2.height);
+        x.drawImage(cv, 0, 0);
+        return { canvas: c2, data: c2.toDataURL('image/jpeg', quality) };
+    }
+
+    // 把用户选择的图片压到可稳定保存的大小；失败时抛出带中文说明的错误
+    function compressImageFile(file) {
+        if (!file) return Promise.reject(new Error('空文件'));
+        var type = String(file.type || '');
+        if (!/^image\//i.test(type)) return Promise.reject(new Error('不是图片文件'));
+        // GIF 动图不重编码，避免丢动画
+        if (/gif/i.test(type)) {
+            if (file.size > 15 * 1024 * 1024) return Promise.reject(new Error('GIF 动图过大（>15MB）'));
+            return readFileAsDataURL(file);
+        }
+        // 小图直接用原图，不损失画质
+        if (file.size <= IMG_KEEP_BYTES) return readFileAsDataURL(file);
+        return loadImageFile(file).then(function (loaded) {
+            var img = loaded.img;
+            var w = img.naturalWidth || img.width || 1;
+            var h = img.naturalHeight || img.height || 1;
+            var keepAlpha = /png|webp|avif|svg/i.test(type);
+            var scale = Math.min(1, MAX_IMG_SIDE / Math.max(w, h));
+            if (file.size <= 1.2 * 1024 * 1024 && scale === 1) {
+                URL.revokeObjectURL(loaded.url);
+                return readFileAsDataURL(file);
+            }
+            var tw = Math.max(1, Math.round(w * scale));
+            var th = Math.max(1, Math.round(h * scale));
+            try {
+                var src = document.createElement('canvas');
+                src.width = tw; src.height = th;
+                var sctx = src.getContext('2d');
+                sctx.imageSmoothingEnabled = true;
+                sctx.imageSmoothingQuality = 'high';
+                sctx.drawImage(img, 0, 0, tw, th);
+
+                var out = '';
+                if (keepAlpha) {
+                    try {
+                        var webp = src.toDataURL('image/webp', IMG_QUALITY_START);
+                        if (webp.indexOf('data:image/webp') === 0 && webp.length <= IMG_TARGET_CHARS) out = webp;
+                    } catch (ew) { out = ''; }
+                }
+                var workCv = src;
+                if (!out) {
+                    var q = IMG_QUALITY_START;
+                    var j = canvasToJpeg(src, q);
+                    out = j.data; workCv = j.canvas;
+                    while (out.length > IMG_TARGET_CHARS && q > IMG_QUALITY_MIN) {
+                        q = Math.max(IMG_QUALITY_MIN, Math.round((q - 0.08) * 100) / 100);
+                        out = workCv.toDataURL('image/jpeg', q);
+                    }
+                }
+                var guard = 0;
+                while (out.length > IMG_TARGET_CHARS && Math.max(workCv.width, workCv.height) > 1280 && guard < 5) {
+                    guard++;
+                    var nw = Math.max(1, Math.round(workCv.width * 0.8));
+                    var nh = Math.max(1, Math.round(workCv.height * 0.8));
+                    var cv2 = document.createElement('canvas');
+                    cv2.width = nw; cv2.height = nh;
+                    var x2 = cv2.getContext('2d');
+                    x2.imageSmoothingEnabled = true;
+                    x2.imageSmoothingQuality = 'high';
+                    x2.drawImage(workCv, 0, 0, nw, nh);
+                    workCv = cv2;
+                    out = workCv.toDataURL('image/jpeg', 0.78);
+                }
+                return out;
+            } finally {
+                URL.revokeObjectURL(loaded.url);
+            }
+        }).catch(function (err) {
+            // 浏览器无法解码的格式（如部分 HEIC）：体积不大时直接使用原图
+            if (file && file.size <= 12 * 1024 * 1024) return readFileAsDataURL(file);
+            throw new Error('图片格式无法读取，请换成 JPG/PNG 再试');
+        });
+    }
+    global.__cxCompressImage = compressImageFile;
 
     function key() {
         if (typeof getStorageKey === 'function') return getStorageKey(STORE_KEY);
@@ -495,11 +605,13 @@
 
     async function save() {
         // 导入恢复期间禁止用旧内存覆盖刚写入的备份数据
-        if (global._blockSaveForRestore) return;
+        if (global._blockSaveForRestore) return false;
         try {
             await localforage.setItem(key(), posts);
+            return true;
         } catch (e) {
-            notify('动态保存失败，可能存储空间已满', 'error');
+            notify('保存失败：存储空间不足（图片过多或过大），请删掉一些旧动态后再试', 'error', 5000);
+            return false;
         }
     }
 
@@ -1240,7 +1352,7 @@
             '  </label>' +
             '  <label style="cursor:pointer;color:var(--accent-color)" id="cx-m-emoji-toggle"><i class="fas fa-face-smile"></i> 插入表情</label>' +
             '</div>' +
-            '<div style="font-size:11px;color:var(--text-secondary);margin-top:-6px">图片最多 ' + MAX_IMAGES + ' 张（每张≤5MB），视频最多 ' + MAX_VIDEOS + ' 个（每个≤20MB）</div>' +
+            '<div style="font-size:11px;color:var(--text-secondary);margin-top:-6px">图片最多 ' + MAX_IMAGES + ' 张（原图≤' + Math.round(MAX_IMG_BYTES / 1024 / 1024) + 'MB，自动压缩后保存），视频最多 ' + MAX_VIDEOS + ' 个（每个≤20MB）</div>' +
             '<div class="cx-moments-previews" id="cx-m-previews"></div>' +
             '<div class="cx-moments-actions-row">' +
             '  <button class="cx-moments-btn" id="cx-m-cancel">取消</button>' +
@@ -1299,16 +1411,36 @@
         }
         refreshPreviews();
 
+        var imgQueue = Promise.resolve();
+        var imgBusy = 0;
         wrap.querySelector('#cx-m-file').addEventListener('change', function (e) {
             var files = Array.prototype.slice.call(e.target.files || []);
-            files.forEach(function (f) {
-                if (pendingImgs.length >= MAX_IMAGES) return;
-                if (f.size > MAX_IMG_BYTES) { notify('图片过大（>5MB）已跳过', 'warning'); return; }
-                var reader = new FileReader();
-                reader.onload = function (ev) { if (pendingImgs.length < MAX_IMAGES) { pendingImgs.push(ev.target.result); refreshPreviews(); } };
-                reader.readAsDataURL(f);
-            });
             e.target.value = '';
+            if (!files.length) return;
+            var accepted = 0, tooMany = 0, tooBig = 0;
+            files.forEach(function (f) {
+                if (!/^image\//i.test(f.type || '')) return;
+                if (pendingImgs.length + imgBusy >= MAX_IMAGES) { tooMany++; return; }
+                if (f.size > MAX_IMG_BYTES) { tooBig++; return; }
+                accepted++;
+                imgBusy++;
+                imgQueue = imgQueue.then(async function () {
+                    try {
+                        var url = await compressImageFile(f);
+                        if (pendingImgs.length < MAX_IMAGES) {
+                            pendingImgs.push(url);
+                            refreshPreviews();
+                        }
+                    } catch (err) {
+                        notify('“' + (f.name || '图片') + '”添加失败：' + ((err && err.message) || '无法读取'), 'warning', 3800);
+                    } finally {
+                        imgBusy--;
+                    }
+                });
+            });
+            if (tooBig) notify('有 ' + tooBig + ' 张图片超过 ' + Math.round(MAX_IMG_BYTES / 1024 / 1024) + 'MB，已跳过', 'warning', 3500);
+            if (tooMany) notify('图片最多 ' + MAX_IMAGES + ' 张，超出的已跳过', 'warning', 3500);
+            if (accepted > 1) notify('正在处理 ' + accepted + ' 张图片（自动压缩）…', 'info', 2200);
         });
         wrap.querySelector('#cx-m-video').addEventListener('change', function (e) {
             var files = Array.prototype.slice.call(e.target.files || []);
@@ -1332,13 +1464,28 @@
         });
 
         wrap.querySelector('#cx-m-cancel').addEventListener('click', closeEditor);
-        wrap.querySelector('#cx-m-publish').addEventListener('click', function () {
+        var publishBtn = wrap.querySelector('#cx-m-publish');
+        publishBtn.addEventListener('click', async function () {
+            if (imgBusy > 0) {
+                var oldLabel = publishBtn.textContent;
+                publishBtn.disabled = true;
+                publishBtn.textContent = '图片处理中…';
+                notify('正在压缩图片，请稍等…', 'info', 1500);
+                try { while (imgBusy > 0) { await imgQueue; } } finally {
+                    publishBtn.disabled = false;
+                    publishBtn.textContent = oldLabel;
+                }
+            }
             var text = textarea.value.trim();
             var mood = wrap.querySelector('#cx-m-mood').value.trim();
             var weather = wrap.querySelector('#cx-m-weather').value.trim();
             if (!text && !pendingImgs.length && !pendingVideos.length) { notify('写点内容或添加图片/视频再发布', 'warning'); return; }
             if (editingId) {
                 var ep = posts.find(function (x) { return x.id === editingId; });
+                var oldSnap = ep ? {
+                    text: ep.text, mood: ep.mood, weather: ep.weather,
+                    images: (ep.images || []).slice(), videos: (ep.videos || []).slice(), editedAt: ep.editedAt
+                } : null;
                 if (ep) {
                     ep.text = text;
                     ep.mood = mood;
@@ -1347,7 +1494,15 @@
                     ep.videos = pendingVideos.slice();
                     ep.editedAt = Date.now();
                 }
-                save().then(function () {
+                save().then(function (ok) {
+                    if (ok === false) {
+                        // 保存失败：回滚内存里的修改，保留编辑器，方便删掉图片后重试
+                        if (ep && oldSnap) {
+                            ep.text = oldSnap.text; ep.mood = oldSnap.mood; ep.weather = oldSnap.weather;
+                            ep.images = oldSnap.images; ep.videos = oldSnap.videos; ep.editedAt = oldSnap.editedAt;
+                        }
+                        return;
+                    }
                     closeEditor();
                     notify('动态已修改 ✦', 'success');
                     rerender();
@@ -1356,12 +1511,18 @@
             }
             var newId = uid();
             var author = chosenAuthor;
-            posts.push({
+            var newPost = {
                 id: newId, author: author, text: text, images: pendingImgs.slice(), videos: pendingVideos.slice(),
                 mood: mood, weather: weather, likes: 0, liked: false,
                 comments: [], createdAt: Date.now()
-            });
-            save().then(function () {
+            };
+            posts.push(newPost);
+            save().then(function (ok) {
+                if (ok === false) {
+                    // 保存失败：撤回刚加的内存动态，保留编辑器让用户删图重试
+                    posts = posts.filter(function (x) { return x !== newPost; });
+                    return;
+                }
                 closeEditor();
                 notify(author === 'partner' ? nameOf('partner') + '发布了一条动态 ✦' : '动态已发布 ✦', 'success');
                 rerender();
@@ -5250,7 +5411,7 @@
         modal.innerHTML = '' +
             '<div class="modal-content">' +
             '  <div class="modal-title"><i class="fas fa-images"></i><span>梦角图库</span></div>' +
-            '  <p class="cx-gal-tip">上传你喜欢的图片，梦角发消息、发朋友圈时会随机取用。图片存在本机、随备份一起保存。</p>' +
+            '  <p class="cx-gal-tip">上传你喜欢的图片，梦角发消息、发朋友圈时会随机取用。大图会自动压缩保存（原图最大 50MB），存在本机、随备份一起保存。</p>' +
             '  <label class="cx-gal-toggle"><input type="checkbox" id="cx-gal-msg-on"> 发消息时随机用图库</label>' +
             '  <label class="cx-gal-toggle"><input type="checkbox" id="cx-gal-mom-on"> 发朋友圈时随机用图库</label>' +
             '  <div class="cx-gal-count" style="font-size:12px;color:var(--text-secondary);margin:8px 0 4px;"></div>' +
@@ -5274,23 +5435,59 @@
         var fileInput = modal.querySelector('#cx-gal-file');
         modal.querySelector('#cx-gal-upload').addEventListener('click', function () { fileInput.click(); });
         fileInput.addEventListener('change', function () {
-            var files = Array.prototype.slice.call(fileInput.value ? fileInput.files : []);
+            var files = Array.prototype.slice.call(fileInput.files || []);
             fileInput.value = '';
             if (!files.length) return;
-            var added = 0;
-            files.forEach(function (f) {
-                if (!/^image\//.test(f.type)) return;
-                var reader = new FileReader();
-                reader.onload = function (ev) {
-                    if (gallery.length < MAX_ITEMS) {
-                        gallery.push({ id: uid(), data: ev.target.result, name: f.name || '', at: Date.now() });
-                        added++;
-                        save().then(renderGrid);
+            files = files.filter(function (f) { return /^image\//i.test(f.type || ''); });
+            if (!files.length) return;
+            var room = MAX_ITEMS - gallery.length;
+            if (room <= 0) {
+                try { showNotification && showNotification('图库已满（最多 ' + MAX_ITEMS + ' 张），删掉一些再上传', 'warning', 3500); } catch (e) {}
+                return;
+            }
+            var skipped = 0;
+            if (files.length > room) { skipped = files.length - room; files = files.slice(0, room); }
+            if (skipped) {
+                try { showNotification && showNotification('图库最多 ' + MAX_ITEMS + ' 张，超出的 ' + skipped + ' 张已跳过', 'warning', 3500); } catch (e) {}
+            }
+            var btn = modal.querySelector('#cx-gal-upload');
+            var oldBtn = btn ? btn.innerHTML : '';
+            if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner"></i> 正在处理图片…'; }
+            (async function () {
+                var added = 0, failed = 0;
+                for (var i = 0; i < files.length; i++) {
+                    var f = files[i];
+                    if (btn) btn.innerHTML = '<i class="fas fa-spinner"></i> 处理中 ' + (i + 1) + '/' + files.length + '…';
+                    try {
+                        var data;
+                        if (typeof global.__cxCompressImage === 'function') {
+                            data = await global.__cxCompressImage(f);
+                        } else {
+                            data = await new Promise(function (res, rej) {
+                                var r = new FileReader();
+                                r.onload = function (ev) { res(ev.target.result); };
+                                r.onerror = function () { rej(new Error('读取失败')); };
+                                r.readAsDataURL(f);
+                            });
+                        }
+                        if (data && gallery.length < MAX_ITEMS) {
+                            gallery.push({ id: uid(), data: data, name: f.name || '', at: Date.now() });
+                            added++;
+                        }
+                    } catch (err) {
+                        failed++;
                     }
-                };
-                reader.readAsDataURL(f);
-            });
-            setTimeout(function () { if (added) renderGrid(); }, 300);
+                }
+                if (added) await save();
+                if (btn) { btn.disabled = false; btn.innerHTML = oldBtn; }
+                renderGrid();
+                try {
+                    if (typeof showNotification === 'function') {
+                        if (added) showNotification('已添加 ' + added + ' 张图片' + (failed ? '，' + failed + ' 张失败' : '') + '（已自动压缩）', 'success', 3000);
+                        else showNotification('图片添加失败' + (failed ? '（' + failed + ' 张）' : ''), 'error', 3500);
+                    }
+                } catch (e) {}
+            })();
         });
     }
 
