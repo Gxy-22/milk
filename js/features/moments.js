@@ -1618,7 +1618,7 @@
     var RULES = [
         {   // 纯标点
             re: /^[?？!！。.…~～\s]*$/,
-            replies: ['怎么啦？', '嗯？你想说什么？', '我在呢，你说。']
+            replies: ['我在呢。', '嗯，听到啦。', '刚刚那句你想问什么，我重新说清楚。']
         },
         {   // 打招呼
             re: /^(在吗|在不在|在么|在嘛|你好|您好|嗨|hi|hello|hey|哈喽|中午好|下午好|晚上好)[呀啊哇！!~～。.？?\s]*$/i,
@@ -1814,8 +1814,11 @@
             re: /(无聊|没意思|没事干|没事做|没什么事|没啥事|不知道干嘛|好闲|闲着)/,
             replies: ['那陪我聊会儿呀，我正好想你了。', '要不要一起做点什么？听你的。']
         },
-        {   // 让我陪你说说话 / 随便聊点什么
-            re: /(说|聊|讲)(点|些)?什么|陪我(聊|说)|跟我(聊|说)|说说话|聊聊天|聊会儿|聊天吧|陪我待/,
+        {   // 让我陪你说说话 / 随便聊点什么（不能吞掉“你说什么”这种追问）
+            test: function (t) {
+                if (/(你说|你刚|你刚才|问你|问我|他说|她说).{0,3}(说|讲)(了)?(什么|啥)|什么意思|说了什么/.test(t)) return false;
+                return /(说|聊|讲)(点|些)?什么|陪我(聊|说)|跟我(聊|说)|说说话|聊聊天|聊会儿|聊天吧|陪我待/.test(t);
+            },
             replies: ['好啊，你想聊什么都行，我都在听。', '那我们从今天过得怎么样开始？', '嗯，我陪你，你先起个头？']
         },
         {   // 夸梦角
@@ -2267,10 +2270,39 @@
         return pool.map(function (x) { return askFill(x, topic); });
     }
 
+    /* 听不清/没听懂/追问上一句：先解释自己说了什么，绝不把问题原样抛回去。
+     * 纯“？”也走这里，避免出现“？”→“你想说什么？”→“你说什么？”的死循环。 */
+    function clarifyPrevReply(t, ctx) {
+        var s = String(t || '').trim();
+        var onlyPunct = /^[?？!！。.…~～\s]+$/.test(s);
+        var clarify = onlyPunct || /(没听清|没听懂|听不清|听不懂|再说一遍|再说一次|重复一遍|什么意思|啥意思|你说什么|你说啥|你说了什么|说了什么|讲什么|问你说什么|问你你说什么|刚才那句|刚刚那句)/.test(s);
+        if (!clarify) return null;
+        var prev = String((ctx && ctx.prevPartnerText) || '').trim();
+        // 跳过只有标点、系统提示式的上一句，找到真正的内容。
+        if ((!prev || /^[?？!！。.…~～\s]+$/.test(prev)) && typeof messages !== 'undefined' && messages) {
+            for (var i = messages.length - 1; i >= 0; i--) {
+                var m = messages[i];
+                if (!m || m.sender === 'user' || !m.text || /^✦/.test(String(m.text).trim())) continue;
+                var mt = String(m.text).trim();
+                if (/^[?？!！。.…~～\s]+$/.test(mt)) continue;
+                prev = mt;
+                break;
+            }
+        }
+        if (!prev || /^[?？!！。.…~～\s]+$/.test(prev))
+            return ['我刚刚好像没把话说清楚，对不起。我就是想来找你说说话。', '是我表达得不好，让你没看明白。我重新说：我想陪你聊一会儿。'];
+        if (/(你想说什么|怎么啦|什么事)[?？]?$/.test(prev))
+            return ['是我刚才问得莫名其妙的，对不起。我就是想问问你今天过得怎么样。', '刚才那句没头没尾的，是我没说好。我想听听你今天过得怎么样。'];
+        var short = prev.length <= 36 ? prev : prev.slice(0, 36).replace(/[，,。；;\s]+$/, '') + '…';
+        return ['我说：' + short + ' 这下说明白了吗？', '刚才说的是：' + short, '我重新说一遍：' + short];
+    }
+
     /* 问句优先应答：结合上一句/指向梦角本人的问题，答到点上 */
     function questionReply(t, ctx) {
         var text = String(t || '').trim();
         var prev = (ctx && ctx.prevPartnerText) || '';
+        var clarify = clarifyPrevReply(text, ctx);
+        if (clarify) return clarify;
         // “你呢”交给原规则按上一句话题回答
         if (/^(那)?你呢[呀啊呢~～。.？?\s]*$/.test(text)) return null;
         // 顺着上一句接话（要看云/照片、拒绝关心等）
@@ -2362,14 +2394,18 @@
     var recentSent = [];
 
     /* 一次生成 1~2 条互不矛盾、承接上下文的回复 */
-    function buildReplyTexts(userText, count, used) {
+    function buildReplyTexts(userText, count, used, forcedCtx) {
         used = used || [];
-        var ctx = buildContext(userText);
+        var ctx = forcedCtx || buildContext(userText);
         var isQ = !!userText && isQuestion(userText);
         var rule = null;
         var lines = [];
 
-        if (isQ) {
+        // 澄清类问句和纯标点优先于规则，避免“说什么”被陪聊规则截走。
+        var clarify = clarifyPrevReply(userText, ctx);
+        if (clarify && clarify.length) lines.push(rndLine(clarify));
+
+        if (!lines.length && isQ) {
             var qr = questionReply(userText, ctx);
             if (qr && qr.length) {
                 var qRest = qr.filter(function (x) { return used.indexOf(x) < 0; });
@@ -2445,7 +2481,7 @@
             ctx.prevPartnerText = String(prev || '');
             var ap = answerToPrevQuestion(s, ctx.prevPartnerText) || shortAckReply(s, ctx) || contextFollowup(s, ctx);
             if (ap && ap.length) return rndLine(ap);
-            return buildReplyTexts(s, 1, [])[0];
+            return buildReplyTexts(s, 1, [], ctx)[0];
         } catch (e) { return ['ERR:' + e.message]; }
     };
 
