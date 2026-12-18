@@ -590,6 +590,12 @@
     }
 
     /* ---------------- 存储 ---------------- */
+    // 统一按发布时间倒序：最新发布的动态永远排在最前面
+    function sortPostsNewestFirst() {
+        posts.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+        return posts;
+    }
+
     async function load() {
         try {
             var data = await localforage.getItem(key());
@@ -599,7 +605,7 @@
             // 读取失败时不要标成已加载，避免后续保存用空数组覆盖原数据
             return posts;
         }
-        posts.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+        sortPostsNewestFirst();
         return posts;
     }
 
@@ -794,7 +800,7 @@
         var avoid = posts.filter(function (p) { return p.author === 'partner'; }).slice(0, 10).map(function (p) { return p.text; });
         var need = st.target - (st.sent || 0);
         for (var i = 0; i < need; i++) posts.push(makeAutoPost(avoid));
-        posts.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+        sortPostsNewestFirst();
         await save();
         st.sent = st.target;
         autoSetState(st);
@@ -809,7 +815,7 @@
         return load().then(function () {
             var avoid = posts.filter(function (p) { return p.author === 'partner'; }).slice(0, 10).map(function (p) { return p.text; });
             posts.push(makeAutoPost(avoid));
-            posts.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+            sortPostsNewestFirst();
             return save().then(function () {
                 rerender();
                 try {
@@ -1018,6 +1024,7 @@
 
     /* ---------------- 渲染 ---------------- */
     function visiblePosts() {
+        sortPostsNewestFirst(); // 每次渲染前也排一次，兼容历史乱序数据
         if (filter === 'all') return posts;
         return posts.filter(function (p) { return p.author === filter; });
     }
@@ -1516,7 +1523,7 @@
                 mood: mood, weather: weather, likes: 0, liked: false,
                 comments: [], createdAt: Date.now()
             };
-            posts.push(newPost);
+            posts.unshift(newPost); // 新发布的最先插入，配合倒序排序始终在最前面
             save().then(function (ok) {
                 if (ok === false) {
                     // 保存失败：撤回刚加的内存动态，保留编辑器让用户删图重试
