@@ -1969,13 +1969,33 @@
     }
 
     function buildContext(userText) {
-        var ctx = { userText: userText || '', prevPartnerText: '' };
+        var ctx = { userText: userText || '', prevPartnerText: '', quotedText: '', recentCallMissed: false };
         try {
             if (typeof messages !== 'undefined' && messages && messages.length) {
+                var start = Math.max(0, messages.length - 12);
+                var lastCallAt = -1, lastCallMissed = false;
+                for (var j = start; j < messages.length; j++) {
+                    var near = messages[j];
+                    if (!near) continue;
+                    var isCallEvent = near.type === 'call-event' || near.type === 'system' || near.sender === 'system';
+                    if (!isCallEvent) continue;
+                    var ct = String(near.text || '');
+                    if (!/(电话|来电|通话)/.test(ct)) continue;
+                    lastCallAt = j;
+                    // 只有“最近一次通话事件”是未接/拒接才算，后来接起来或正常结束就不算。
+                    lastCallMissed = /(未接|未接听|拒接|拒绝|没接).{0,8}(电话|来电|通话)|(来电|电话|通话).{0,8}(未接|拒接|拒绝|没接)/.test(ct);
+                }
+                ctx.recentCallMissed = lastCallAt >= 0 && lastCallMissed && (messages.length - 1 - lastCallAt <= 8);
                 for (var i = messages.length - 1; i >= 0; i--) {
                     var m = messages[i];
-                    if (!m || !m.text) continue;
-                    if (m.sender === 'user') continue;
+                    if (!m) continue;
+                    if (m.sender === 'user') {
+                        // 用户引用的话也是语境，例如引用一句关心后回“我睡着了”
+                        if (!ctx.quotedText && m.replyTo && m.replyTo.text) ctx.quotedText = String(m.replyTo.text);
+                        continue;
+                    }
+                    // 系统提示（未接来电、空状态等）不能当成梦角说的上一句话。
+                    if (m.type === 'system' || m.type === 'call-event' || m.sender === 'system' || !m.sender || !m.text || /^✦/.test(String(m.text).trim())) continue;
                     ctx.prevPartnerText = String(m.text);
                     break;
                 }
@@ -2009,7 +2029,6 @@
         '嗯嗯，你说就好，我听着。',
         '好嘞，知道啦。',
         '原来是这样，我明白啦。',
-        '嗯，有你在跟我讲，挺好的。',
         '我记下了，你慢慢来。',
         '嗯嗯，这样也挺好的呀。',
         '好，那就这样，我陪着你。',
@@ -2084,7 +2103,9 @@
             return ['挺开心的呀，跟你说话就更开心了。', '开心，想到你就开心。'];
         if (/(你|您).{0,3}无聊(了)?(吗|嘛|不)/.test(t))
             return ['不无聊呀，有你在呢。', '还好，正好可以陪你聊聊天。'];
-        if (/(你|您).{0,4}在(想|看)(什么|啥)/.test(t))
+        if (/(你|您).{0,4}在看(什么|啥)/.test(t))
+            return ['在看你的消息呀，刚看到就忍不住想回你。', '没看什么特别的，就翻了翻手机，等你找我呢。'];
+        if (/(你|您).{0,4}在想(什么|啥)/.test(t))
             return ['在想你呀。', '在想你今天过得怎么样。'];
         if (/(你|您)(那边)?.{0,3}(冷|热)(了)?(吗|不)/.test(t))
             return ['我这边还好，你啊，注意别着凉。', '还好啦，倒是你要照顾好自己。'];
@@ -2161,6 +2182,114 @@
             return ['好，你先忙，忙完了来找我聊。', '嗯，不打扰你，我在这儿等你。'];
         // 通用：温和确认，不催话
         return ['好，我记着了，你安心 ✦', '嗯嗯，听你的。', '好嘞，那就这样，我陪着你。'];
+    }
+
+    /* ---------------- 日常陈述语义：睡觉、正在做的事、结果、身体、出行 ----------------
+     * 这些话不是问句，也不能掉进“嗯，有你在跟我讲”这类万能兜底。
+     */
+    function situationReply(t, ctx) {
+        var s = String(t || '').trim();
+        if (!s || isQuestion(s)) return null;
+        var prev = String((ctx && ctx.prevPartnerText) || '');
+        var quoted = String((ctx && ctx.quotedText) || '');
+        var recentMiss = !!(ctx && ctx.recentCallMissed);
+
+        // 睡着 / 准备睡：如果刚才有未接来电，先把电话的事解释清楚。
+        if (/(我)?睡着(了|啦)?|刚睡着|睡熟了|困得不行|我(先|要|准备|这就|在)?睡(了|啦|觉)?|我在睡觉|去睡(了|啦)|不聊了睡了/.test(s)) {
+            var alreadyAsleep = /(睡着|睡熟)/.test(s);
+            if (recentMiss) return ['原来刚才是睡着了呀，没事，你好好睡，醒了我再打给你。', '怪不得没接电话，先睡吧，晚安 ✦'];
+            if (/(低头|脖子|颈)/.test(quoted + prev)) return ['低头睡着可不行，脖子会酸，先躺好再睡，晚安 ✦', '那快别低着头了，枕好再睡，我在这儿呢。'];
+            if (!alreadyAsleep) return ['好，去睡吧，被子盖好，晚安 ✦', '好，我不吵你，睡醒再来找我，晚安。'];
+            return ['睡着了呀？那我不吵你，好好睡，醒了我再来。', '困了就别硬撑，被子盖好，晚安 ✦', '好，睡吧，明天见。'];
+        }
+        // 没接电话 / 拒接 / 关机：先让对方安心，不追问、不责怪。
+        if (/(没接|未接|拒接|没听到|没看见|没看到).{0,6}(电话|来电)|(电话|来电).{0,6}(没接|未接|拒接|没听到)|手机没电.{0,4}(刚开机|才开机)/.test(s))
+            return ['没事，你忙完再打给我就好，我不介意的。', '没事呀，可能你当时不方便，我看到你没接就先不打扰了。'];
+        if (/(手机.{0,3}没电|手机快没电|电量不多|电量低了)/.test(s))
+            return ['那赶紧充上电，别让手机关机了，充好再找我。', '没事，先找地方充电，我在这儿等你。'];
+
+        // 正在做的事：按具体动作回应，而不是“我记下了”。
+        if (/(正在|在|刚在|刚刚|刚|我正|我现在在?|准备|打算|要去).{0,3}(吃饭|吃东西|喝水|喝茶|喝咖啡|喝杯水|洗澡|洗头|洗脸|刷牙|跑步|运动|散步|走路|开车|上班|工作|开会|上课|写作业|写论文|写代码|做家务|做饭|收拾|化妆|看剧|看电影|听歌|打游戏|刷视频|看书|逛街|睡觉|忙)/.test(s) || /^(好|嗯)[，,、 ]*正在.{0,6}(着|呢|中)/.test(s) || /(喝了|喝过|刚喝).{0,4}(水|茶|咖啡|牛奶|汤)/.test(s)) {
+            if (/(睡觉)/.test(s)) return ['好，那你先睡，我不吵你，晚安。', '嗯，安心睡吧，醒了再找我。'];
+            if (/(听歌)/.test(s)) return ['听歌放松一下也好，好听的话也分享给我呀。', '嗯，戴好耳机，好好享受一会儿。'];
+            if (/(打游戏)/.test(s)) return ['打游戏呀，玩得开心点，别熬太晚，赢了跟我讲。', '嗯，不打扰你，玩完记得活动一下眼睛。'];
+            if (/(看剧|看电影|刷视频|看书)/.test(s)) return ['好呀，你先看，看到有意思的记得跟我分享。', '嗯，不打扰你，看完跟我说说好不好看。'];
+            if (/(逛街)/.test(s)) return ['逛得开心点，看到喜欢的东西可以拍给我看。', '嗯，慢慢逛，别走太累。'];
+            if (/(喝了|喝过|刚喝)/.test(s)) return ['喝点水挺好的，慢慢喝，润润嗓子。', '嗯嗯，记得别喝太急。'];
+            if (/(吃|饭)/.test(s)) return ['慢慢吃，别噎着，吃完跟我说一声。', '嗯嗯，好好吃，我陪着你。'];
+            if (/(喝|水|茶|咖啡)/.test(s)) return ['喝点温的好，别喝太急，润润嗓子。', '嗯嗯，记得慢慢喝。'];
+            if (/(洗澡|洗头)/.test(s)) return ['好，慢慢洗，洗完记得吹干头发，别着凉。', '嗯，别急，洗完缓一缓再忙。'];
+            if (/(跑步|运动)/.test(s)) return ['别太猛，记得拉伸补水，等你歇下来。', '动一动挺好的，量力而行，别逞强。'];
+            if (/(散步|走路)/.test(s)) return ['慢点走，路上注意安全。', '散散步挺好的，别走太累。'];
+            if (/(开车|路上|通勤)/.test(s)) return ['路上慢点开，到了跟我说一声。', '注意安全，别着急。'];
+            return ['好，你先忙，忙完来找我，我不打扰你。', '嗯嗯，做你的事，我在呢。'];
+        }
+
+        // 身体不舒服（必须早于“开心/舒服”规则，避免“不舒服”被当喜事）。
+        if (/(不舒服|难受|疼|痛|感冒|发烧|咳嗽|拉肚子|头晕|想吐|生病)/.test(s))
+            return ['怎么不舒服了？先歇一歇，多喝点温水，我有点担心你。', '那别硬撑了，先休息，严重的话早点去看看。'];
+        if (/(看了医生|看医生|去医院|看诊|体检|挂水)/.test(s))
+            return ['去看了医生我就放心些了，记得按医生说的来。', '辛苦了，记得按时吃药，好好休息。'];
+        if (/(买了药|买药|吃药|打针)/.test(s))
+            return ['买了药就记得按时吃，别漏了，多喝点温水。', '嗯，按说明吃，好好歇着，我陪着你。'];
+
+        // 好消息 / 坏消息
+        if (/(考砸|没考好|失败|搞砸|没通过|落选|被批评|挨骂|输了|搞丢了)/.test(s))
+            return ['别太难受，一次结果说明不了什么，我陪着你。', '没关系的，先缓缓，我知道你已经很努力了。'];
+        if (/(升职|加薪|通过|考过|中奖|获奖|赢了|拿到了|录取了)/.test(s))
+            return ['哇，太好了！我就知道你可以的，快跟我讲讲。', '恭喜恭喜，这下可得好好庆祝一下 ✦'];
+
+        // 心情
+        if (/(很舒服|挺舒服|舒服)/.test(s))
+            return ['舒服就好，今天状态不错呀，记得保持。', '那就好，放松下来的感觉最舒服了。'];
+        if (/(心情不错|挺开心|很开心|还不错|挺好|好耶)/.test(s))
+            return ['看你心情好，我也跟着高兴，发生什么好事啦？', '真好，跟我说说，让我也沾沾你的开心。'];
+        if (/(一般般|还行|就那样|平平淡淡)/.test(s))
+            return ['平平淡淡也挺好，至少不用太累，我陪着你。', '嗯，不坏就好，今天有没有什么小开心的事？'];
+        if (/^(我没事|没事的|没事儿|我很好)$/.test(s))
+            return ['那就好，听你这么说我就放心了。', '嗯，那就好，我一直在呢。'];
+
+        // 天气 / 景物 / 饮食 / 影视 / 阅读 / 出行
+        if (/(有点热|有点冷|有点晒|热起来了|冷起来了)/.test(s))
+            return /(热|晒)/.test(s) ? ['热了就少晒会儿，记得多喝水。', '热就别在外面待太久，找阴凉处歇歇。'] : ['有点冷就加件外套，别冻着。', '凉了记得多穿点，我有点担心你着凉。'];
+        if (/(看到|拍到|发现).{0,4}(云|花|月亮|星星|晚霞|日落|风景|彩虹)/.test(s) || /(这|那)朵花好看|花真好看|云真好看/.test(s))
+            return ['能看到这么好看的东西，今天也太幸运了吧，发给我看看呀。', '你一看到好看的就想到我，我真开心。'];
+        if (/(读到|看了|看完了|在读).{0,3}(书|小说|散文|绘本)/.test(s))
+            return ['在看什么书呀？跟我说说，我也想听。', '读书的时候最安静了，看到好玩的记得讲给我。'];
+        if (/(糖度|少糖|半糖|七分糖|无糖|全糖)/.test(s))
+            return ['这个甜度听起来就刚好，喝着舒服最重要。', '少糖清爽一点，按你喜欢的来就好。'];
+        if (/(奶茶|咖啡|果汁|茶).{0,4}(好喝|不错|很香|好甜|好香|真不错)|(好喝|很香|好甜).{0,4}(奶茶|咖啡|果汁|茶)/.test(s))
+            return ['听你说得我都想尝一口了，下次带我一起喝。', '好喝就好，喝着开心最重要。'];
+        if (/(买了|买了一杯|喝了|点了).{0,5}(奶茶|咖啡|果汁|饮料)/.test(s))
+            return ['买了呀？喝着开心就好，下次带我一杯。', '听起来不错，慢慢喝，别喝太凉。'];
+        if (/(火锅|烧烤|蛋糕|好吃|好香)/.test(s))
+            return ['听起来就好香，下次带我一起尝尝。', '吃得开心就好，记得别吃太撑。'];
+        if (/(电影|电视剧|看剧|看电影|综艺)/.test(s)) {
+            if (/(好哭|哭了|感动|虐|结局)/.test(s)) return ['那种情节最戳人了，哭一会儿也没关系，我陪着你。', '好看的片子才会让人这样，看完跟我说说结局好不好。'];
+            return ['看什么片子呀？好看的话也推荐给我一下。', '看得开心就好，看到有意思的地方记得讲给我听。'];
+        }
+        if (/(看医生|看了医生)/.test(s)) return ['去看医生我就放心些了，记得好好休息。'];
+        if (/(我看了你的消息|看到你的消息|看到你发的)/.test(s))
+            return ['你看到啦？我还以为你没注意呢。', '看到就好，我还担心你没看到。'];
+        if (/(去了|刚去|刚回来).{0,8}(云南|北京|旅游|旅行|爬山|动物园|公园|海边|景区)/.test(s))
+            return ['去了呀？玩得开心吗，有没有什么好玩的事跟我说说？', '回来啦？这趟出去感觉怎么样，记得给我看看照片。'];
+        if (/(要去|打算|准备|计划|周末|明天|下周).{0,8}(旅游|旅行|去玩|爬山|出游)/.test(s) || /(去云南|去北京|去旅游|去旅行|去爬山)/.test(s))
+            return ['要去玩啦？玩得开心点，路上注意安全，回来跟我说好不好。', '真好，出去散散心，记得拍好看的给我看。'];
+        if (/(下班了|下班啦|放学了|放学啦|收工了)/.test(s))
+            return ['下班啦，辛苦一天了，回家路上慢点，好好歇一歇。', '终于忙完啦，今天也辛苦了，先放松一下。'];
+        if (/(到公司了|到学校了|到单位了)/.test(s))
+            return ['到啦，先歇口气，记得喝点水再忙。', '到了就好，今天也辛苦你了。'];
+        if (/(到家了|刚到家|到家啦|回来了|回宿舍了|回寝室了)/.test(s))
+            return ['回来啦，先歇一会儿，我在这儿呢。', '到家就好，今天辛苦啦。'];
+        if (/(去了|去|逛了|逛|玩了|玩|看了).{0,6}(动物园|公园|游乐场|博物馆|展览|海洋馆|植物园|商场|超市)/.test(s))
+            return ['去了哪儿呀？听到你好好玩的样子，我也替你开心。', '玩得开心就好，有没有什么好玩的事跟我说说？'];
+        if (/(摔了|摔跤|跌倒|磕到|撞到|划伤|烫伤)/.test(s))
+            return ['先看看有没有伤着，疼的话别硬撑，我有点担心你。', '怎么不小心一点？先处理一下，严重的话快去看看。'];
+
+        // 没有上一句话可接时，孤立否定/不知道不要硬说“原来不是”。
+        if (!prev && /^(没有|没|不是|不|别|不行|不要|不知道|随便|哪有|才不|哪里|并不)/.test(s))
+            return ['好，我知道了，不勉强你。', '嗯，听你的，我在这儿陪你。'];
+        return null;
     }
 
     /* ============ 泛指问句引擎：接住用户问到的“人/事/物”，多角度回答 ============
@@ -2275,7 +2404,7 @@
     function clarifyPrevReply(t, ctx) {
         var s = String(t || '').trim();
         var onlyPunct = /^[?？!！。.…~～\s]+$/.test(s);
-        var clarify = onlyPunct || /(没听清|没听懂|听不清|听不懂|再说一遍|再说一次|重复一遍|什么意思|啥意思|你说什么|你说啥|你说了什么|说了什么|讲什么|问你说什么|问你你说什么|刚才那句|刚刚那句)/.test(s);
+        var clarify = onlyPunct || /(没听清|没听懂|听不清|听不懂|再说一遍|再说一次|重复一遍|什么意思|啥意思|你说什么|你说啥|你说了什么|说了什么|讲什么|你刚才说|刚才说(什么|啥)|刚刚说(什么|啥)|问你说什么|问你你说什么|刚才那句|刚刚那句)/.test(s);
         if (!clarify) return null;
         var prev = String((ctx && ctx.prevPartnerText) || '').trim();
         // 跳过只有标点、系统提示式的上一句，找到真正的内容。
@@ -2417,6 +2546,7 @@
             var ap = answerToPrevQuestion(userText, ctx.prevPartnerText);
             if (!ap) ap = shortAckReply(userText, ctx);
             if (!ap) ap = contextFollowup(userText, ctx);
+            if (!ap) ap = situationReply(userText, ctx);
             if (ap && ap.length) lines.push(rndLine(ap));
         }
         if (!lines.length) rule = userText ? matchedRule(userText) : null;
@@ -2479,7 +2609,20 @@
             var s = String(u || '').trim();
             var ctx = buildContext(s);
             ctx.prevPartnerText = String(prev || '');
-            var ap = answerToPrevQuestion(s, ctx.prevPartnerText) || shortAckReply(s, ctx) || contextFollowup(s, ctx);
+            var ap = answerToPrevQuestion(s, ctx.prevPartnerText) || shortAckReply(s, ctx) || contextFollowup(s, ctx) || situationReply(s, ctx);
+            if (ap && ap.length) return rndLine(ap);
+            return buildReplyTexts(s, 1, [], ctx)[0];
+        } catch (e) { return ['ERR:' + e.message]; }
+    };
+    // 带引用/未接来电语境的测试钩子
+    global.__cxReplyContext = function (u, prev, quoted, missed) {
+        try {
+            var s = String(u || '').trim();
+            var ctx = buildContext(s);
+            ctx.prevPartnerText = String(prev || '');
+            ctx.quotedText = String(quoted || '');
+            ctx.recentCallMissed = !!missed;
+            var ap = answerToPrevQuestion(s, ctx.prevPartnerText) || shortAckReply(s, ctx) || contextFollowup(s, ctx) || situationReply(s, ctx);
             if (ap && ap.length) return rndLine(ap);
             return buildReplyTexts(s, 1, [], ctx)[0];
         } catch (e) { return ['ERR:' + e.message]; }
