@@ -283,15 +283,17 @@
             '  #cx-cm-lock .lk-tip{bottom:8px}' +
             '}',
             /* 消息改写按钮 */
-            '.cx-cm-editbtn{position:absolute;top:2px;right:2px;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.42);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:.5;transition:.15s;z-index:5}',
+            '.cx-cm-editbtn{position:absolute;top:2px;right:2px;width:24px;height:24px;border-radius:50%;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.45);color:#fff;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;opacity:.92;transition:.15s;z-index:5;box-shadow:0 2px 6px rgba(0,0,0,.3)}',
             '.message-wrapper.received:hover .cx-cm-editbtn,.cx-cm-editbtn.show{opacity:1}',
-            /* 编辑弹窗 */
-            '#cx-cm-editmask{position:fixed;inset:0;z-index:100010;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px)}',
+            /* 编辑弹窗（挂在 body 上，必须自带按钮变量，否则按钮透明看不见） */
+            '#cx-cm-editmask{position:fixed;inset:0;z-index:100010;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px);--cm-accent:var(--accent-color,#7c6cff);--cm-accent-rgb:var(--accent-color-rgb,124,108,255);--cm-on:#fff;--cm-ghost:rgba(128,128,128,.18);--cm-border:rgba(128,128,128,.35);--cm-text:var(--text-primary,#fff)}',
+            'html[data-theme="light"] #cx-cm-editmask{--cm-ghost:rgba(0,0,0,.05);--cm-border:rgba(0,0,0,.14);--cm-text:var(--text-primary,#222)}',
             '#cx-cm-editmask.on{display:flex}',
             '#cx-cm-editmask .eb{width:100%;max-width:400px;background:var(--secondary-bg,#141a32);border:1px solid var(--border-color,rgba(255,255,255,.12));border-radius:18px;padding:18px;color:var(--text-primary,#fff)}',
             '#cx-cm-editmask .eb h3{margin:0 0 12px;font-size:16px}',
             '#cx-cm-editmask .eb textarea{width:100%;min-height:110px;background:var(--primary-bg,#0e1430);border:1px solid var(--border-color,rgba(255,255,255,.14));border-radius:10px;color:var(--text-primary,#fff);padding:11px;font-size:14px;line-height:1.6;resize:vertical;outline:none;font-family:inherit}',
-            '#cx-cm-editmask .eb .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}',
+            '#cx-cm-editmask .eb .acts{display:flex;gap:8px;justify-content:stretch;margin-top:12px}',
+            '#cx-cm-editmask .eb .acts .cx-cm-btn{flex:1;text-align:center;padding:12px 10px;font-size:14px;min-height:44px}',
             /* 占位页 */
             '.cx-cm-soon{text-align:center;padding:34px 10px;color:rgba(255,255,255,.6)}',
             '.cx-cm-soon .em{font-size:52px;margin-bottom:10px}',
@@ -1312,36 +1314,44 @@
             m.id = 'cx-cm-editmask';
             m.className = 'on';
             m.innerHTML =
-                '<div class="eb"><h3>改写并重发</h3>' +
-                '  <div style="font-size:11px;opacity:.6;margin-bottom:8px">改掉不满意的文字，然后重新发出这条消息</div>' +
+                '<div class="eb"><h3>修改这条消息</h3>' +
+                '  <div style="font-size:11px;opacity:.6;margin-bottom:8px">改好后点下面的「确认修改」按钮保存，梦角之后就会按新内容显示</div>' +
                 '  <textarea id="cxcm-edittext">' + esc(msg.text) + '</textarea>' +
                 '  <div class="acts">' +
                 '    <button class="cx-cm-btn ghost sm" id="cxcm-editcancel">取消</button>' +
-                '    <button class="cx-cm-btn sm" id="cxcm-editsend">重新发出</button>' +
+                '    <button class="cx-cm-btn sm" id="cxcm-editsend">确认修改 ✓</button>' +
                 '  </div>' +
                 '</div>';
             document.body.appendChild(m);
             m.querySelector('#cxcm-editcancel').addEventListener('click', function () { m.remove(); });
             m.addEventListener('click', function (e) { if (e.target === m) m.remove(); });
-            m.querySelector('#cxcm-editsend').addEventListener('click', function () {
+            var _ta = m.querySelector('#cxcm-edittext');
+            try { _ta.focus(); _ta.setSelectionRange(_ta.value.length, _ta.value.length); } catch (e) {}
+            function _doSave() {
                 var newText = m.querySelector('#cxcm-edittext').value.trim();
                 if (!newText) { notify('内容不能为空', 'error'); return; }
-                self.resend(id, newText);
-                m.remove();
+                var ok = self.resend(id, newText);
+                if (ok !== false) m.remove();
+            }
+            m.querySelector('#cxcm-editsend').addEventListener('click', _doSave);
+            // Ctrl/Cmd + Enter 也能确认
+            _ta.addEventListener('keydown', function (e) {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); _doSave(); }
             });
         },
         resend: function (id, newText) {
             try {
                 var idx = -1;
                 if (typeof messages !== 'undefined') idx = messages.findIndex(function (x) { return String(x.id) === String(id); });
-                if (idx < 0) { notify('原消息未找到', 'error'); return; }
+                if (idx < 0) { notify('原消息未找到', 'error'); return false; }
                 var old = messages[idx];
-                // 改写后直接显示新文本，不加任何“已改写”标记
+                // 改写后直接采用用户输入的文本；人设语气只在生成回复时应用，渲染不会再二次改写
                 old.text = newText;
                 if (typeof renderMessages === 'function') renderMessages(true);
                 save();
-                notify('已改写并重新发出 ✎');
-            } catch (e) { notify('改写失败', 'error'); }
+                notify('已确认修改 ✓');
+                return true;
+            } catch (e) { notify('修改失败，请重试', 'error'); return false; }
         }
     };
 
