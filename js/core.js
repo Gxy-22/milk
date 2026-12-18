@@ -2350,8 +2350,12 @@ function showModal(modalElement, focusElement = null) {
                 newStatus = getRandomItem(CONSTANTS.PARTNER_STATUSES);
             }
             if (!newStatus) {
-                if (typeof showNotification === 'function') showNotification('状态库为空，请先添加内容', 'warning', 2500, true);
-                return;
+                // 空状态只提醒一次，不再每次随机触发都弹窗、写聊天。
+                newStatus = '在线';
+                if (!window._cxStatusEmptyNotified) {
+                    window._cxStatusEmptyNotified = true;
+                    if (typeof showNotification === 'function') showNotification('状态库为空，已先显示“在线”。可长按顶部状态删除，或到「氛围感配置 → 对方状态」中添加。', 'warning', 3500, false);
+                }
             }
 
             settings.partnerStatus = newStatus;
@@ -2360,6 +2364,85 @@ function showModal(modalElement, focusElement = null) {
             DOMElements.partner.status.textContent = newStatus;
             throttledSaveData();
         };
+
+        // 长按顶部“对方状态”可删除当前文案（手机长按 / 电脑右键）。
+        window._deletePartnerStatus = function (statusText) {
+            const target = String(statusText == null ? settings.partnerStatus : statusText).trim();
+            if (!target) return false;
+            const removedGroups = [];
+            (window.customStatusGroups || []).forEach(function (g) {
+                if (!g || !Array.isArray(g.items)) return;
+                const left = g.items.filter(function (t) { return String(t) !== target; });
+                if (left.length !== g.items.length) removedGroups.push(g);
+                g.items = left;
+            });
+            // 同步清理自定义状态池和状态分组，避免下次随机又抽到已删除文案。
+            if (typeof customStatuses !== 'undefined' && Array.isArray(customStatuses)) {
+                const leftStatuses = customStatuses.filter(function (t) { return String(t) !== target; });
+                customStatuses.splice(0, customStatuses.length, ...leftStatuses);
+            }
+            removedGroups.forEach(function (g) {
+                if (!g.items.length) g.disabled = true;
+            });
+            if (settings.partnerStatus === target) {
+                settings.partnerStatus = '在线';
+                if (DOMElements.partner.status) DOMElements.partner.status.textContent = '在线';
+            }
+            window._cxStatusEmptyNotified = false;
+            throttledSaveData();
+            if (typeof showNotification === 'function') showNotification('已删除状态：' + target, 'success', 2200, false);
+            return true;
+        };
+
+        function bindPartnerStatusDelete() {
+            const box = document.getElementById('partner-status');
+            if (!box || box.dataset.cxDeleteBound) return;
+            box.dataset.cxDeleteBound = '1';
+            box.title = '长按可删除当前状态';
+            box.style.cursor = 'pointer';
+            box.style.webkitTouchCallout = 'none';
+            box.style.userSelect = 'none';
+            let timer = null, startX = 0, startY = 0, fired = false;
+            function cancel() { if (timer) clearTimeout(timer); timer = null; }
+            function askDelete() {
+                if (fired) return;
+                fired = true;
+                const current = String(settings.partnerStatus || '').trim();
+                if (!current) return;
+                if (typeof confirm === 'function' && !confirm('删除当前状态“' + current + '”吗？\n删除后不会再随机出现。')) return;
+                window._deletePartnerStatus(current);
+                // 若库里还有内容，换一条不同的状态；空库由状态逻辑显示“在线”。
+                if (typeof window._triggerStatusChange === 'function') {
+                    for (let i = 0; i < 8; i++) {
+                        window._triggerStatusChange();
+                        if (settings.partnerStatus !== current) break;
+                    }
+                }
+            }
+            box.addEventListener('touchstart', function (e) {
+                const p = e.touches && e.touches[0];
+                if (!p) return;
+                fired = false; startX = p.clientX; startY = p.clientY;
+                cancel(); timer = setTimeout(askDelete, 550);
+            }, { passive: true });
+            box.addEventListener('touchmove', function (e) {
+                const p = e.touches && e.touches[0];
+                if (p && (Math.abs(p.clientX - startX) > 12 || Math.abs(p.clientY - startY) > 12)) cancel();
+            }, { passive: true });
+            box.addEventListener('touchend', cancel, { passive: true });
+            box.addEventListener('touchcancel', cancel, { passive: true });
+            box.addEventListener('contextmenu', function (e) {
+                e.preventDefault(); fired = false; askDelete();
+            });
+        }
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindPartnerStatusDelete);
+        else bindPartnerStatusDelete();
+        // DOM 可能晚于脚本执行，短暂重试几次。
+        let _statusBindTries = 0;
+        const _statusBindTimer = setInterval(function () {
+            bindPartnerStatusDelete();
+            if (++_statusBindTries >= 10) clearInterval(_statusBindTimer);
+        }, 500);
 
         const checkStatusChange = () => {
             if ((Date.now() - settings.lastStatusChange) / 36e5 >= settings.nextStatusChange) {
