@@ -1874,9 +1874,21 @@
             replies: ['在想你呀。', '刚闲下来，正等你消息呢。', '没干嘛，就等你说说话。'],
             follow: ['你呢，现在在做什么？', '今天过得怎么样？']
         },
-        {   // 在哪
+        {   // 你是哪里人 / 在哪个城市 / 籍贯（与“你现在在哪”分开，别答成“手机里”）
+            test: function (t) { return /(哪里人|哪儿人|哪个城市|哪座城市|哪个省|哪里的|籍贯|老家是|来自哪|在哪个城|哪儿的|哪儿人)/.test(t); },
+            replies: function (ctx) {
+                var cr = pickCustomFor((ctx && ctx.userText) || '', null, true);
+                if (cr) return cr;
+                return ['我呀，一直就在你身边～你在哪个城市呢，跟我说说？', '你问我在哪个城市呀，我更想知道你在哪儿，跟我说说好不好？'];
+            }
+        },
+        {   // 你现在在哪（当场位置）——不再用“手机里陪着你”这种不合逻辑的答复
             test: function (t) { return /(你|您)(现在)?在哪/.test(t); },
-            replies: ['就在你手机里陪着你呀。', '在家呢，怎么啦？']
+            replies: function (ctx) {
+                var cr = pickCustomFor((ctx && ctx.userText) || '', null, true);
+                if (cr) return cr;
+                return ['我就在这儿呀，一直在你身边，怎么突然问起？', '在你一回头就能找到的地方呀～找我是有什么事吗？'];
+            }
         },
         {   // 几点睡
             test: function (t) { return /(你|您).{0,4}(几点|什么时候|啥时候)(睡|休息)/.test(t); },
@@ -2137,6 +2149,21 @@
         return null;
     }
 
+    /* 从自定义回复库取一条：先按语义相近命中，命中不到时按 allowRandom 决定要不要随机取一条。
+     * 让用户加进字卡库的话，能在合适的对话里真正被梦角说出来。 */
+    function pickCustomFor(userText, used, allowRandom, minScore) {
+        var pool = getReplyPool();
+        if (!pool || !pool.length) return null;
+        used = used || [];
+        var m = bestMatch(userText || '', pool.filter(function (x) { return used.indexOf(x) < 0; }), minScore || 2);
+        if (m) return [m];
+        if (allowRandom) {
+            var left = pool.filter(function (x) { return used.indexOf(x) < 0; });
+            if (left.length) return [left[Math.floor(Math.random() * left.length)]];
+        }
+        return null;
+    }
+
     function matchedRule(userText) {
         if (!userText) return null;
         for (var i = 0; i < RULES.length; i++) {
@@ -2362,7 +2389,7 @@
         if (/(做什么|忙|事情|工作|处理|安排)/.test(prev))
             return ['好，你先忙，忙完了来找我聊。', '嗯，不打扰你，我在这儿等你。'];
         // 通用：温和确认，不催话
-        return ['好，我记着了，你安心 ✦', '嗯嗯，听你的。', '好嘞，那就这样，我陪着你。'];
+        return ['好，我记着了，你安心 ✦', '嗯嗯，听你的。', '好，我都听着呢，你放心。'];
     }
 
     /* ---------------- 日常陈述语义：睡觉、正在做的事、结果、身体、出行 ----------------
@@ -2823,16 +2850,24 @@
         }
         if (!lines.length) rule = userText ? matchedRule(userText) : null;
 
-        if (!lines.length && !rule && userText) {
-            var pool0 = getReplyPool();
-            var strong = bestMatch(userText, pool0, 1);
+        // 自定义回复库：在套用内置规则前先给一次机会。
+        // 只有语义高度相近（minScore>=2）时才抢在规则前命中，避免生硬撞词导致答非所问；
+        // 弱相关的留到规则回复之后、兜底之前再用，让用户加的字卡真正能被用上。
+        if (!lines.length && userText && (!rule || rule._allowCustomFirst)) {
+            var strong = bestMatch(userText, getReplyPool(), 3);
             if (strong && used.indexOf(strong) < 0) lines.push(strong);
         }
 
         if (!lines.length) {
             if (rule) {
-                var cands = ruleLines(rule, ctx, 'replies', used);
-                lines.push(cands[Math.floor(Math.random() * cands.length)]);
+                // 规则命中时，若自定义库有话题相近的字卡，优先让用户自己的内容出场
+                var soft = bestMatch(userText, getReplyPool(), 4);
+                if (soft && used.indexOf(soft) < 0 && Math.random() < 0.5) {
+                    lines.push(soft);
+                } else {
+                    var cands = ruleLines(rule, ctx, 'replies', used);
+                    lines.push(cands[Math.floor(Math.random() * cands.length)]);
+                }
             } else if (userText) {
                 var base;
                 if (stripPunct(userText).length <= 1) base = ['嗯？怎么啦？', '怎么了，你说。'];
