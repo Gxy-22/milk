@@ -471,7 +471,7 @@
             ]);
         }
         return pick([
-            '嗯嗯，我在听，你接着说',
+            '嗯嗯，我在听，你说就好',
             '我懂你的意思啦',
             '这样说出来就舒服些了吧',
             '有道理，我记住啦'
@@ -1860,7 +1860,7 @@
         },
         {   // 分享日常（要有具体事件，不能只出现“今天/刚才”就硬说“挺有意思”）
             re: /(去了|买了|看了|玩了|逛了|吃了|见了|聊了|做了|收到|抽到|抢到|遇到|出门|逛街|看电影|吃火锅|喝了奶茶|今天.{0,6}(去|买|看|玩|逛|吃|见|聊|做|收|抽|抢|发生))/,
-            replies: ['听起来挺有意思的，后来呢？', '嗯嗯，然后呢？我想听。', '真的呀？多跟我说说嘛。'],
+            replies: ['听起来挺有意思的，听着就不错', '嗯嗯，听起来很有意思', '真的呀？听起来挺好 ✦'],
             follow: ['你当时开心吗？']
         }
     ];
@@ -1997,16 +1997,24 @@
         '{q}这个嘛，我想先听听你的想法，你先说好不好？',
         '{q}呀，我想想该怎么跟你说，你先讲讲你的看法？'
     ];
+    // 陈述句兜底：以“接住 + 自然陪伴”为主，尽量不再催“还有呢/接着说”（那种很生硬）
     var GENERIC_STATEMENT = [
-        '嗯嗯，我在听，你接着说。',
-        '原来是这样呀，然后呢？',
-        '嗯，我在呢，你慢慢说。',
-        '这样呀，那还有呢？',
-        '嗯，我知道了，你继续说。'
+        '嗯嗯，听你这么说我就放心了。',
+        '好，我记得了 ✦',
+        '嗯，我都在看着呢。',
+        '这样呀，我懂你的意思了。',
+        '嗯嗯，你说就好，我听着。',
+        '好嘞，知道啦。',
+        '原来是这样，我明白啦。',
+        '嗯，有你在跟我讲，挺好的。',
+        '我记下了，你慢慢来。',
+        '嗯嗯，这样也挺好的呀。',
+        '好，那就这样，我陪着你。',
+        '收到 ✦ 你说的我都放在心上。'
     ];
     var GENERIC_DENY = [
         '哦哦，原来是这样呀。',
-        '嗯，那是我理解错了，你继续说。',
+        '嗯，那是我理解错了，我记住了。',
         '原来不是呀，是我猜岔了。',
         '好，我知道了，那你那边现在是什么情况？'
     ];
@@ -2121,6 +2129,35 @@
         if (/(云|天空|风景|照片|拍|花|好看)/.test(prev) && /(哪呢|在哪|给我看|让我看|看看|发我|发来|看不到|没看到)/.test(text))
             return ['刚刚在窗外看到的，可惜没法直接递给你，我拍下来给你看呀。', '就在我这边，刚刚拍到了；等会儿发给你，你先想象一下。'];
         return null;
+    }
+
+    /* 简短应答：用户用“好/嗯/正在X着/知道了”回应梦角上一句时，
+     * 顺着上一句的具体内容接话，而不是甩“还有呢/接着说”这种生硬催话。 */
+    function shortAckReply(t, ctx) {
+        var s = String(t || '').trim();
+        var prev = String((ctx && ctx.prevPartnerText) || '');
+        if (!prev) return null;
+        // 只处理较短的应答句，长句交给其他逻辑
+        if (s.length > 18) return null;
+        var isAck = /^(好|好的|好嘞|嗯|嗯嗯|嗯呢|对|对呀|是的|知道|知道了|收到|正在|在|马上|这就|已经|好哦|行|行呀|OK|ok)/.test(s)
+            || /正在.{0,6}(着|呢|中)/.test(s) || /(好|嗯|知道)(的|了|啦|喽|哦)?[。!！~～\s]*$/.test(s);
+        if (!isAck) return null;
+
+        // 结合梦角上一句的主题来回应（注意顺序：喝水/睡眠优先于吃，避免“喝口水”被当成吃东西）
+        if (/(喝水|喝口|润润|嗓子|别等渴)/.test(prev))
+            return ['好，记得喝口水，别等渴了。', '嗯嗯，润润嗓子，对身体好。'];
+        if (/(睡|晚安|休息|歇一|困了|眯一|早睡)/.test(prev))
+            return ['好，那就安心歇着，晚安 ✦', '嗯，别熬了，我在这儿呢。'];
+        if (/(吃|饭|早饭|午饭|晚饭|早餐|晚餐|水果|饿了|吃点|茶|咖啡)/.test(prev)) {
+            if (/(正在吃|在吃|吃着|吃中)/.test(s)) return ['慢慢吃，别噎着，我陪你 ✦', '嗯嗯，好好吃，吃完跟我说一声。', '好，不急，一口一口来。'];
+            return ['那就好，好好吃点东西，别饿着。', '嗯，照顾好自己，我放心了。'];
+        }
+        if (/(出门|路上|注意安全|带伞|天气|穿)/.test(prev))
+            return ['好，路上小心，到地方跟我说一声。', '嗯嗯，记得看天气，别着凉。'];
+        if (/(做什么|忙|事情|工作|处理|安排)/.test(prev))
+            return ['好，你先忙，忙完了来找我聊。', '嗯，不打扰你，我在这儿等你。'];
+        // 通用：温和确认，不催话
+        return ['好，我记着了，你安心 ✦', '嗯嗯，听你的。', '好嘞，那就这样，我陪着你。'];
     }
 
     /* ============ 泛指问句引擎：接住用户问到的“人/事/物”，多角度回答 ============
@@ -2342,6 +2379,7 @@
         }
         if (!lines.length && userText && !isQ) {
             var ap = answerToPrevQuestion(userText, ctx.prevPartnerText);
+            if (!ap) ap = shortAckReply(userText, ctx);
             if (!ap) ap = contextFollowup(userText, ctx);
             if (ap && ap.length) lines.push(rndLine(ap));
         }
@@ -2369,7 +2407,7 @@
             } else {
                 var pool = getReplyPool();
                 var left = pool.filter(function (t) { return used.indexOf(t) < 0; });
-                lines.push(left.length ? left[Math.floor(Math.random() * left.length)] : '我在听呢，你接着说。');
+                lines.push(left.length ? left[Math.floor(Math.random() * left.length)] : '嗯，我在呢，你说就好。');
             }
         }
 
@@ -2386,7 +2424,7 @@
 
         var out = [];
         lines.forEach(function (t) { if (t && out.indexOf(t) < 0) out.push(t); });
-        return out.length ? out : ['我在听呢，你接着说。'];
+        return out.length ? out : ['嗯，我在呢，你说就好。'];
     }
 
     function oneReply(userText, used) {
@@ -2399,6 +2437,17 @@
     // 测试钩子：便于本地批量校验回复是否接住话题（不影响正常逻辑）
     global.__cxBroad = function (u) { try { return broadAskReply(String(u || '').trim(), buildContext(String(u || ''))); } catch (e) { return null; } };
     global.__cxOneReply = function (u) { try { return buildReplyTexts(String(u || '').trim(), 1, []); } catch (e) { return ['ERR:' + e.message]; } };
+    // 带上一句梦角文本的测试钩子（用于验证简短应答/上下文接话）
+    global.__cxReplyPrev = function (u, prev) {
+        try {
+            var s = String(u || '').trim();
+            var ctx = buildContext(s);
+            ctx.prevPartnerText = String(prev || '');
+            var ap = answerToPrevQuestion(s, ctx.prevPartnerText) || shortAckReply(s, ctx) || contextFollowup(s, ctx);
+            if (ap && ap.length) return rndLine(ap);
+            return buildReplyTexts(s, 1, [])[0];
+        } catch (e) { return ['ERR:' + e.message]; }
+    };
 
     /* ---------------- 接管回复逻辑 ---------------- */
     function smartSimulateReply() {

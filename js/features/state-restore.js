@@ -99,6 +99,27 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
     else boot();
 
+    /* 把指定的弹窗提示同步一条到聊天记录（系统消息样式，居中灰字）。
+     * 只有 showNotification 显式传 toChat=true 的调用才会走到这里，避免 249 处通知全部刷屏。 */
+    global.__cxNotifyToChat = function (message, type) {
+        try {
+            if (typeof addMessage !== 'function') return;
+            var text = '✦ ' + String(message || '').trim();
+            addMessage({
+                id: 'sys_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+                sender: null,
+                text: text,
+                timestamp: new Date(),
+                status: 'sent',
+                favorited: false,
+                note: null,
+                type: 'system'
+            });
+            if (typeof throttledSaveData === 'function') throttledSaveData();
+            else if (typeof saveData === 'function') { var p = saveData(); if (p && p.catch) p.catch(function () {}); }
+        } catch (e) {}
+    };
+
     // 测试/调试钩子
     global.CXStateRestore = { save: save, restore: restore, KEY: KEY };
 })(window);
