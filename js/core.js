@@ -1427,7 +1427,7 @@ const addMessage = (message) => {
                 pokeAction = getRandomItem(CONSTANTS.POKE_ACTIONS);
             }
             if (!pokeAction) {
-                if (typeof showNotification === 'function') showNotification('拍一拍库为空，请先添加内容', 'warning', 2500);
+                if (typeof showNotification === 'function') showNotification('拍一拍库为空，请先添加内容', 'warning', 2500, true);
                 return;
             }
 
@@ -1708,7 +1708,7 @@ if (partnerPersonas && partnerPersonas.length > 0 && Math.random() < 0.3) {
 
             const replyCount = Math.random() < 0.75 ? 1: (Math.random() < 0.95 ? 2: 3);
             if (!customReplies || customReplies.length === 0) {
-                showNotification('回复库为空，请先到「自定义回复」中添加内容', 'info', 3500);
+                showNotification('回复库为空，请先到「自定义回复」中添加内容', 'info', 3500, true);
                 return;
             }
             const disabledItemsOnce = (() => {
@@ -2350,7 +2350,7 @@ function showModal(modalElement, focusElement = null) {
                 newStatus = getRandomItem(CONSTANTS.PARTNER_STATUSES);
             }
             if (!newStatus) {
-                if (typeof showNotification === 'function') showNotification('状态库为空，请先添加内容', 'warning', 2500);
+                if (typeof showNotification === 'function') showNotification('状态库为空，请先添加内容', 'warning', 2500, true);
                 return;
             }
 

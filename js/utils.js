@@ -100,7 +100,7 @@ function deduplicateContentArray(arr, baseSystemArray = []) {
             console.warn('[storage] localforage 未加载，IndexedDB 能力不可用，将退回 localStorage/内存兜底');
         }
 
-        function showNotification(message, type = 'info', duration = 3000) {
+        function showNotification(message, type = 'info', duration = 3000, toChat = false) {
             const existing = document.querySelector('.notification');
             if (existing) existing.remove();
             const notification = document.createElement('div');
@@ -112,6 +112,12 @@ function deduplicateContentArray(arr, baseSystemArray = []) {
                 notification.classList.add('hiding');
                 notification.addEventListener('animationend', () => notification.remove());
             }, duration);
+            // 需要留痕的弹窗：同时在聊天里记一条系统消息（仅 toChat=true 的调用）
+            if (toChat) {
+                try {
+                    if (typeof window.__cxNotifyToChat === 'function') window.__cxNotifyToChat(message, type);
+                } catch (e) {}
+            }
         }
 
         let _currentAudioContext = null;
