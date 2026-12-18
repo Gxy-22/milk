@@ -22,6 +22,7 @@
     var posts = [];          // 当前动态列表
     var filter = 'all';      // all | me | partner
     var initialized = false;
+    var postsLoaded = false; // 是否已从存储读过，防止未打开朋友圈时导出把空数组写回
 
     /* ---------------- 工具 ---------------- */
     function esc(s) {
@@ -483,13 +484,18 @@
         try {
             var data = await localforage.getItem(key());
             posts = Array.isArray(data) ? data : [];
+            postsLoaded = true;
         } catch (e) {
-            posts = [];
+            // 读取失败时不要标成已加载，避免后续保存用空数组覆盖原数据
+            return posts;
         }
         posts.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+        return posts;
     }
 
     async function save() {
+        // 导入恢复期间禁止用旧内存覆盖刚写入的备份数据
+        if (global._blockSaveForRestore) return;
         try {
             await localforage.setItem(key(), posts);
         } catch (e) {
@@ -1541,6 +1547,12 @@
     }
 
     // 全局接口
+    // 导出全量备份前调用：把内存中的最新朋友圈（含刚发的动态/评论/点赞）强制落盘
+    global.__cxMomentsFlush = async function () {
+        if (global._blockSaveForRestore) return;
+        if (!postsLoaded) { await load(); return; } // 未打开过朋友圈只读取，不写回
+        await save();
+    };
     global.Moments = {
         open: open,
         close: close,
@@ -5142,6 +5154,7 @@
     var MAX_ITEMS = 60;
     var gallery = [];       // [{ id, data, name, at }]
     var loaded = false;
+    var loadPromise = null; // 正在进行中的 load，避免导出 flush 在加载完成前把空数组写回
     var gver = 0;           // 版本号：防止初始化时的异步 load 覆盖刚导入的图库
 
     function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -5150,17 +5163,30 @@
     function momOn() { return lsGet(MOM_ON_KEY, '1') !== '0'; }
     function uid() { return 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
-    async function load() {
-        if (loaded) return gallery;
-        loaded = true;
+    function load() {
+        if (loaded) return Promise.resolve(gallery);
+        if (loadPromise) return loadPromise;
         var myVer = gver;
-        try {
-            var d = await localforage.getItem(GKEY);
-            if (myVer === gver) gallery = Array.isArray(d) ? d : [];
-        } catch (e) { if (myVer === gver) gallery = []; }
-        return gallery;
+        loadPromise = localforage.getItem(GKEY).then(function (d) {
+            if (myVer === gver) {
+                gallery = Array.isArray(d) ? d : [];
+                loaded = true;
+            }
+            loadPromise = null;
+            return gallery;
+        }).catch(function () {
+            if (myVer === gver) {
+                gallery = [];
+                loaded = true;
+            }
+            loadPromise = null;
+            return gallery;
+        });
+        return loadPromise;
     }
     async function save() {
+        if (global._blockSaveForRestore) return;
+        if (!loaded) return; // 还没加载完不写回，防止空数组覆盖已有图库
         try { await localforage.setItem(GKEY, gallery); }
         catch (e) {
             try { showNotification && showNotification('图库保存失败，可能空间已满', 'error'); } catch (e2) {}
@@ -5315,6 +5341,11 @@
         renderGrid();
     };
     global.__cxGalleryPick = pickOne;
+    global.__cxGalleryFlush = async function () {
+        if (global._blockSaveForRestore) return;
+        if (!loaded) { await load(); return; } // 未加载完只读取，不写回
+        await save();
+    };
     global.__cxGallery = { open: open, load: load, pick: pickOne };
 
     function boot() {
