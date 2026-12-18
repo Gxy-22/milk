@@ -6,13 +6,15 @@
     'use strict';
 
     var MIN_MEDIA_CHARS = 800;
+    // 全量备份只排除本地临时应急快照（与消息重复且可能是旧数据），其它全部键都导出
+    var FULL_EXCLUDE_LS = ['BACKUP_V1_critical', 'BACKUP_V1_timestamp'];
 
     function escapeRe(s) {
         return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
 
     function isDataMediaUrl(s) {
-        return typeof s === 'string' && s.length > MIN_MEDIA_CHARS && /^data:(image|video)\//i.test(s);
+        return typeof s === 'string' && s.length > MIN_MEDIA_CHARS && /^data:(image|video|audio)\//i.test(s);
     }
 
     function isZipArrayBuffer(ab) {
@@ -148,6 +150,11 @@
         if (typeof str !== 'string') return str;
         try {
             var parsed = JSON.parse(str);
+            // 原值本身是裸 dataURL（如 dg_header_bg / dg_overlay_bg）：导出时包成 {__mRef}，导入要还原成裸字符串而不是带引号 JSON
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
+                typeof parsed.__mRef === 'string' && store && typeof store[parsed.__mRef] === 'string') {
+                return store[parsed.__mRef];
+            }
             return JSON.stringify(inlineMediaTree(parsed, store));
         } catch (e) {
             return str;
@@ -197,19 +204,52 @@
         return patterns.some(function (p) { return key.indexOf(p) !== -1; });
     }
 
+    /** 全量模式：不再按模块/背景键跳过，只排除重复的本地应急快照 */
+    function shouldSkipKeyForBackup(key, flags, full, opts) {
+        if (!key) return true;
+        if (full) {
+            if (FULL_EXCLUDE_LS.indexOf(key) !== -1) return true;
+            if (opts && opts.excludeLocalStorage && opts.excludeLocalStorage.indexOf(key) !== -1) return true;
+            if (opts && opts.excludeLocalForage && opts.excludeLocalForage.indexOf(key) !== -1) return true;
+            return false;
+        }
+        return shouldSkipKeyGroupChat(key, flags);
+    }
+
+    function countBackupStats(payload) {
+        var lf = (payload && payload.localforage) || {};
+        var messageCount = 0;
+        var momentCount = 0;
+        for (var k in lf) {
+            if (!Object.prototype.hasOwnProperty.call(lf, k)) continue;
+            if (k.indexOf('_chatMessages') !== -1 && Array.isArray(lf[k])) messageCount = lf[k].length;
+            if (k.indexOf('_moments') !== -1 && Array.isArray(lf[k])) momentCount = lf[k].length;
+        }
+        return { messageCount: messageCount, momentCount: momentCount };
+    }
+
     /**
      * 从当前环境收集备份数据并打包为 v4（紧凑 JSON + mediaStore）
      */
-    async function buildBackupPayload(flags) {
-        flags = flags || {
-            inclMsgs: true, inclSet: true, inclCustom: true, inclAnn: true,
-            inclThemes: true, inclDg: true, inclStickers: false
-        };
+    async function buildBackupPayload(flags, opts) {
+        opts = opts || {};
+        var full = !!opts.full;
+        if (full) {
+            flags = {
+                inclMsgs: true, inclSet: true, inclCustom: true, inclAnn: true,
+                inclThemes: true, inclDg: true, inclStickers: true, fullBackup: true
+            };
+        } else {
+            flags = flags || {
+                inclMsgs: true, inclSet: true, inclCustom: true, inclAnn: true,
+                inclThemes: true, inclDg: true, inclStickers: false
+            };
+        }
         var lfData = {};
         var keys = await localforage.keys();
         for (var i = 0; i < keys.length; i++) {
             var key = keys[i];
-            if (shouldSkipKeyGroupChat(key, flags)) continue;
+            if (shouldSkipKeyForBackup(key, flags, full, opts)) continue;
             try {
                 var rawVal = await localforage.getItem(key);
                 if (rawVal === null || rawVal === undefined) continue;
@@ -219,7 +259,7 @@
         var lsData = {};
         for (var j = 0; j < localStorage.length; j++) {
             var lk = localStorage.key(j);
-            if (!lk || shouldSkipKeyGroupChat(lk, flags)) continue;
+            if (!lk || shouldSkipKeyForBackup(lk, flags, full, opts)) continue;
             try {
                 lsData[lk] = localStorage.getItem(lk);
             } catch (e2) {}
@@ -235,14 +275,20 @@
             if (!Object.prototype.hasOwnProperty.call(lsData, k2)) continue;
             lsOut[k2] = processLocalStorageValueForExport(lsData[k2], state);
         }
+        var stats = countBackupStats({ localforage: lfOut });
         return {
             type: 'chatapp-backup-v4',
             formatVersion: 4,
             appName: 'ChatApp',
             timestamp: new Date().toISOString(),
+            exportedAt: new Date().toISOString(),
+            fullBackup: full,
             sessionId: typeof SESSION_ID !== 'undefined' ? SESSION_ID : null,
             appPrefix: typeof APP_PREFIX !== 'undefined' ? APP_PREFIX : 'CHAT_APP_V3_',
             modules: flags,
+            stats: stats,
+            messageCount: stats.messageCount,
+            momentCount: stats.momentCount,
             mediaStore: state.store,
             localforage: lfOut,
             localStorage: lsOut
@@ -330,11 +376,22 @@
         return await loadBackupFromArrayBuffer(ab);
     }
 
-    async function exportBackupToFile(flags) {
-        if (typeof showNotification === 'function') showNotification('正在打包备份（ZIP：结构与媒体分离）…', 'info', 4000);
-        var payload = await buildBackupPayload(flags);
-        var dateStr = new Date().toISOString().slice(0, 10);
-        var fileNameZip = 'chatapp-backup-' + dateStr + '.zip';
+    async function exportBackupToFile(flags, opts) {
+        opts = opts || {};
+        var full = !!opts.full;
+        if (typeof showNotification === 'function') {
+            showNotification(full ? '正在打包全量备份（聊天、朋友圈、图库、设置）…' : '正在打包备份（ZIP：结构与媒体分离）…', 'info', 4000);
+        }
+        var payload = await buildBackupPayload(flags, opts);
+        var nowD = new Date();
+        var pad2 = function (n) { return String(n).padStart(2, '0'); };
+        var dateStr = nowD.getFullYear() + '-' + pad2(nowD.getMonth() + 1) + '-' + pad2(nowD.getDate());
+        var stampStr = dateStr + '_' + pad2(nowD.getHours()) + '-' + pad2(nowD.getMinutes());
+        var fileNameZip = 'chatapp-backup-' + stampStr + '.zip';
+        var stats = payload.stats || countBackupStats(payload);
+        var okText = full
+            ? ('全量备份已导出（' + stats.messageCount + ' 条消息、' + stats.momentCount + ' 条朋友圈）')
+            : '备份导出成功';
 
         if (typeof JSZip !== 'undefined') {
             try {
@@ -360,9 +417,14 @@
                     formatVersion: 5,
                     appName: payload.appName || 'ChatApp',
                     timestamp: payload.timestamp,
+                    exportedAt: payload.exportedAt,
+                    fullBackup: !!payload.fullBackup,
                     sessionId: payload.sessionId,
                     appPrefix: payload.appPrefix,
                     modules: payload.modules,
+                    stats: payload.stats,
+                    messageCount: payload.messageCount,
+                    momentCount: payload.momentCount,
                     localforage: payload.localforage,
                     localStorage: payload.localStorage,
                     mediaIndex: mediaIndex
@@ -382,14 +444,14 @@
                                 title: '传讯全量备份',
                                 text: 'ZIP 备份：' + new Date().toLocaleDateString()
                             });
-                            if (typeof showNotification === 'function') showNotification('备份导出成功', 'success');
+                            if (typeof showNotification === 'function') showNotification(okText, 'success', 4000);
                             return;
                         }
                     } catch (e) { /* fall through */ }
                 }
                 downloadBlob(zipBlob, fileNameZip);
                 if (typeof showNotification === 'function') {
-                    showNotification('已导出 ZIP：主 JSON 不含大图，导入更不易失败', 'success', 3500);
+                    showNotification(okText + ' · ZIP 已分离大图，导入更稳', 'success', 4000);
                 }
                 return;
             } catch (zipErr) {
@@ -404,19 +466,19 @@
 
         var str = serializeBackupV4(payload);
         var blob = new Blob([str], { type: 'application/json;charset=utf-8' });
-        var fileName = 'chatapp-backup-' + dateStr + '.json';
+        var fileName = 'chatapp-backup-' + stampStr + '.json';
         if (navigator.share && /Mobile|Android|iPhone|iPad/.test(navigator.userAgent)) {
             try {
                 var f = new File([blob], fileName, { type: 'application/json' });
                 if (navigator.canShare && navigator.canShare({ files: [f] })) {
                     await navigator.share({ files: [f], title: '传讯全量备份', text: '备份日期：' + new Date().toLocaleDateString() });
-                    if (typeof showNotification === 'function') showNotification('备份导出成功', 'success');
+                    if (typeof showNotification === 'function') showNotification(okText, 'success', 4000);
                     return;
                 }
             } catch (e2) { /* fall through */ }
         }
         downloadBlob(blob, fileName);
-        if (typeof showNotification === 'function') showNotification('备份导出成功（JSON）', 'success');
+        if (typeof showNotification === 'function') showNotification(okText + '（JSON）', 'success', 4000);
     }
 
     function getLfSource(data) {
@@ -511,7 +573,6 @@
             var targetLsKey = needRemap ? remapLfKey(k, backupSid, curSid, appPfx) : k;
             try {
                 var lsv = processLocalStorageValueForImport(lsRaw[k], mediaStore);
-                if (typeof lsv === 'string' && lsv.indexOf('data:image/') === 0 && lsv.length > 2000) continue;
                 localStorage.setItem(targetLsKey, lsv);
             } catch (e2) {
                 console.warn('[backup] localStorage 恢复失败', targetLsKey, e2);

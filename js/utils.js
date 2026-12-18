@@ -384,46 +384,32 @@ function applyGlobalThemeCss(cssCode) {
 
 async function exportAllData() {
     try {
-        if (typeof ChatBackup !== 'undefined' && ChatBackup.buildBackupPayload && ChatBackup.serializeBackupV4) {
-            // 关键：导出前先把内存里的最新数据保存到 localforage，等写完再打包
-            // （否则刚发的消息/刚改的设置还没落盘，导出的会是旧数据）
-            try { if (typeof saveTimeout !== 'undefined') clearTimeout(saveTimeout); } catch (e0) {}
-            try { if (typeof saveData === 'function') await saveData(); } catch (e1) { console.warn('[export] 导出前保存失败:', e1); }
-            const payload = await ChatBackup.buildBackupPayload({
-                inclMsgs: true,
-                inclSet: true,
-                inclCustom: true,
-                inclAnn: true,
-                inclThemes: true,
-                inclDg: true,
-                inclStickers: true
-            });
-            // 备份里不需要携带本地紧急备份快照（旧数据），避免体积变大和导入干扰
-            try {
-                if (payload.localStorage) {
-                    delete payload.localStorage['BACKUP_V1_critical'];
-                    delete payload.localStorage['BACKUP_V1_timestamp'];
-                }
-            } catch (e2) {}
-            payload.exportedAt = new Date().toISOString();
-            try {
-                const mk = Object.keys(payload.localforage || {}).find(k => k.indexOf('chatMessages') !== -1);
-                if (mk) payload.messageCount = Array.isArray(payload.localforage[mk]) ? payload.localforage[mk].length : 0;
-            } catch (e3) {}
-            const jsonString = ChatBackup.serializeBackupV4(payload);
-            const now = new Date();
-            const pad2 = n => String(n).padStart(2, '0');
-            const stamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}_${pad2(now.getHours())}-${pad2(now.getMinutes())}`;
-            const fileName = `chatapp-backup-${stamp}.json`;
-            const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
-            downloadFileFallback(blob, fileName);
-            if (typeof showNotification === 'function') showNotification('已导出最新备份' + (payload.messageCount != null ? '（' + payload.messageCount + ' 条消息）' : ''), 'success', 3500);
-        } else {
-            showNotification('备份模块或函数未加载，请刷新页面', 'error');
+        if (typeof ChatBackup === 'undefined' || typeof ChatBackup.exportBackupToFile !== 'function') {
+            if (typeof showNotification === 'function') showNotification('备份模块未加载，请刷新页面', 'error');
+            return;
         }
+        // 关键：点击导出时先把内存里的最新数据全部落盘，再按当前存储打包。
+        // 1) 聊天记录 / 设置 / 回复库 / 主题 / 头像背景等（saveData）
+        try { if (typeof saveTimeout !== 'undefined') clearTimeout(saveTimeout); } catch (e0) {}
+        try { if (typeof saveData === 'function') await saveData(); } catch (e1) { console.warn('[export] 导出前保存失败:', e1); }
+        // 2) 朋友圈动态 + 评论 + 点赞（moments 模块内存态）
+        try { if (typeof window.__cxMomentsFlush === 'function') await window.__cxMomentsFlush(); } catch (eM) { console.warn('[export] 朋友圈落盘失败:', eM); }
+        // 3) 梦角图库（cx_partner_gallery）
+        try { if (typeof window.__cxGalleryFlush === 'function') await window.__cxGalleryFlush(); } catch (eG) { console.warn('[export] 图库落盘失败:', eG); }
+
+        // 全量模式：不再跳过任何模块/背景/朋友圈/图库/个性化键，只排除重复的本地应急快照
+        await ChatBackup.exportBackupToFile({
+            inclMsgs: true,
+            inclSet: true,
+            inclCustom: true,
+            inclAnn: true,
+            inclThemes: true,
+            inclDg: true,
+            inclStickers: true
+        }, { full: true });
     } catch (e) {
         console.error('全量导出失败:', e);
-        showNotification('全量导出失败，请重试', 'error');
+        if (typeof showNotification === 'function') showNotification('全量导出失败，请重试', 'error');
     }
 }
 
@@ -431,12 +417,12 @@ async function exportAllData() {
 async function importAllData(file) {
     if (!file) return;
     if (file.size > 220 * 1024 * 1024) {
-        showNotification('文件过大（>220MB），请确认是否为正确备份', 'error');
+        if (typeof showNotification === 'function') showNotification('文件过大（>220MB），请确认是否为正确备份', 'error');
         return;
     }
     try {
         if (typeof ChatBackup === 'undefined' || !ChatBackup.loadBackupFromFile || !ChatBackup.applyBackupToStorage) {
-            showNotification('备份模块未加载，请刷新页面重试', 'error');
+            if (typeof showNotification === 'function') showNotification('备份模块未加载，请刷新页面重试', 'error');
             return;
         }
         const data = await ChatBackup.loadBackupFromFile(file);
@@ -448,119 +434,45 @@ async function importAllData(file) {
                 !!data.indexedDB ||
                 !!data.localforage
             );
+        // 旧的“仅聊天记录”导出文件：走旧导入逻辑，保留兼容
         if (!fullLike) {
             if (typeof importChatHistory === 'function') importChatHistory(file);
             return;
         }
-        if (!confirm('导入全量备份将按你的选择覆盖对应数据。\n\n头像/背景等如勾选导入会写入备份中的内容。\n\n确定继续吗？')) return;
+        // 有些旧格式虽标记为 full，但没有 localforage/localStorage 存储快照，仍交给旧导入器按 messages/settings 恢复
+        const _lfSnap = data.localforage || data.indexedDB || {};
+        const _lsSnap = data.localStorage || {};
+        if (Object.keys(_lfSnap).length === 0 && Object.keys(_lsSnap).length === 0) {
+            if (typeof importChatHistory === 'function') importChatHistory(file);
+            return;
+        }
 
-        const categories = [
-            {
-                id: 'chat',
-                label: '聊天记录 / 会话 / 红包',
-                indexedDBNeedles: ['chatMessages', 'sessionList', 'chatSettings', 'showPartnerNameInChat', 'envelopeData', 'pending_envelope'],
-                localStorageNeedles: ['groupChatSettings']
-            },
-            {
-                id: 'replies',
-                label: '回复 / 拍一拍 / 氛围',
-                indexedDBNeedles: ['customReplies', 'customPokes', 'customStatuses', 'customMottos', 'customIntros', 'customEmojis', 'customReplyGroups', 'customPokeGroups', 'customStatusGroups'],
-                localStorageNeedles: ['disabledReplyItems', 'pokeSym_my', 'pokeSym_partner', 'pokeSym_my_custom', 'pokeSym_partner_custom']
-            },
-            {
-                id: 'stickers',
-                label: '表情库（贴纸）',
-                indexedDBNeedles: ['stickerLibrary', 'myStickerLibrary'],
-                localStorageNeedles: ['disabledStickerItems']
-            },
-            {
-                id: 'ann',
-                label: '纪念日',
-                indexedDBNeedles: ['anniversaries'],
-                localStorageNeedles: []
-            },
-            {
-                id: 'mood',
-                label: '心晴手账',
-                indexedDBNeedles: ['moodCalendar', 'customMoodOptions', 'moodTrash'],
-                localStorageNeedles: []
-            },
-            {
-                id: 'themes',
-                label: '主题 / 外观 / 图库',
-                indexedDBNeedles: ['customThemes', 'themeSchemes', 'backgroundGallery', 'chatBackground', 'partnerAvatar', 'myAvatar', 'partnerPersonas'],
-                localStorageNeedles: []
-            },
-            {
-                id: 'dg',
-                label: '每日公告 / 运势 / 天气',
-                indexedDBNeedles: [],
-                localStorageNeedles: ['dg_custom_data', 'dg_status_pool', 'weekly_fortune', 'daily_fortune'],
-                localStoragePrefixes: ['customWeather_']
-            }
-        ];
+        // 直接整包恢复（不再按 7 个分类过滤，避免朋友圈 / 图库 / cx_* 设置被漏掉）
+        const msgCount = (typeof data.messageCount === 'number') ? data.messageCount
+            : (() => {
+                try {
+                    const lf = data.localforage || data.indexedDB || {};
+                    const k = Object.keys(lf).find(x => x.indexOf('_chatMessages') !== -1 || x.indexOf('chatMessages') !== -1);
+                    return (k && Array.isArray(lf[k])) ? lf[k].length : null;
+                } catch (eC) { return null; }
+            })();
+        const momentCount = (typeof data.momentCount === 'number') ? data.momentCount : null;
+        let summary = '';
+        if (msgCount != null) summary += '· 聊天记录 ' + msgCount + ' 条\n';
+        if (momentCount != null) summary += '· 朋友圈 ' + momentCount + ' 条\n';
+        summary += '· 朋友圈评论 / 图库 / 头像 / 背景 / 主题\n· 回复库 / 状态库 / 拍一拍 / 纪念日\n· 通知与全部个性化设置';
 
-        const pickSelected = () => new Promise((resolve) => {
-            const overlay = document.createElement('div');
-            overlay.style.cssText = `
-                position:fixed;inset:0;z-index:999999;background:rgba(0,0,0,0.6);
-                backdrop-filter:blur(10px);display:flex;align-items:flex-end;justify-content:center;
-            `;
-            overlay.innerHTML = `
-                <div style="
-                    width:100%;max-width:560px;background:var(--secondary-bg);border-radius:24px 24px 0 0;
-                    box-shadow:0 -10px 60px rgba(0,0,0,0.3);
-                    padding:16px 18px env(safe-area-inset-bottom,0);
-                ">
-                    <div style="width:36px;height:4px;border-radius:2px;background:var(--border-color);margin:0 auto 14px;"></div>
-                    <div style="font-size:16px;font-weight:800;color:var(--text-primary);margin-bottom:10px;">全量恢复：选择要导入的部分</div>
-                    <div style="display:flex;flex-direction:column;gap:10px;max-height:60vh;overflow:auto;padding-right:6px;">
-                        ${categories.map(c => {
-                            return `
-                                <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 12px;border:1.5px solid var(--border-color);border-radius:16px;background:var(--primary-bg);">
-                                    <span style="font-size:13px;font-weight:700;color:var(--text-primary);">${c.label}</span>
-                                    <input type="checkbox" data-cat="${c.id}" checked style="transform:scale(1.1);accent-color:var(--accent-color);">
-                                </label>
-                            `;
-                        }).join('')}
-                    </div>
-                    <div style="display:flex;gap:10px;margin-top:14px;">
-                        <button id="full-imp-cancel" class="modal-btn modal-btn-secondary" style="flex:1;padding:12px 0;">取消</button>
-                        <button id="full-imp-confirm" class="modal-btn modal-btn-primary" style="flex:1;padding:12px 0;">确认恢复</button>
-                    </div>
-                </div>
-            `;
-            document.body.appendChild(overlay);
+        if (!confirm('导入全量备份将覆盖当前全部数据：\n\n' + summary + '\n\n确定继续吗？')) return;
 
-            overlay.addEventListener('click', (ev) => { if (ev.target === overlay) { overlay.remove(); resolve(null); } });
-            const fullImpCancelBtn = document.getElementById('full-imp-cancel');
-            const fullImpConfirmBtn = document.getElementById('full-imp-confirm');
-            if (fullImpCancelBtn) fullImpCancelBtn.onclick = () => { overlay.remove(); resolve(null); };
-            if (fullImpConfirmBtn) fullImpConfirmBtn.onclick = () => {
-                const selected = Array.from(overlay.querySelectorAll('input[type=checkbox]:checked'))
-                    .map(i => i.dataset.cat);
-                overlay.remove();
-                resolve(selected);
-            };
-        });
-
-        const selectedCats = await pickSelected();
-        if (!selectedCats || selectedCats.length === 0) return;
-
-        showNotification('正在恢复数据…', 'info', 3000);
-        // 关键：暂停一切保存 + 阻止旧内存写回，否则刷新前页面会用旧数据
-        // 把刚导入的备份覆盖回去（表现就是“导进去还是原来的数据”）
+        if (typeof showNotification === 'function') showNotification('正在恢复全部数据…', 'info', 3000);
+        // 关键：暂停一切保存 + 阻止旧内存写回，否则刷新前页面会用旧数据覆盖刚导入的数据
         try { if (typeof saveTimeout !== 'undefined') clearTimeout(saveTimeout); } catch (e0) {}
         window._blockSaveForRestore = true;
         window._skipBackup = true;
         window.__cxLastCallRaw = null;
         window.__cxLastCallText = null;
         try {
-            await ChatBackup.applyBackupToStorage(data, {
-                selective: true,
-                selectedCategoryIds: selectedCats,
-                categories
-            });
+            await ChatBackup.applyBackupToStorage(data, { selective: false, full: true });
         } catch (applyErr) {
             window._blockSaveForRestore = false;
             window._skipBackup = false;
@@ -569,7 +481,7 @@ async function importAllData(file) {
         // 清掉本地紧急备份快照（里面是旧消息/旧设置），避免刷新后被旧数据干扰
         try { localStorage.removeItem('BACKUP_V1_critical'); localStorage.removeItem('BACKUP_V1_timestamp'); } catch (e2) {}
         try { sessionStorage.setItem('cx_restore_ok', String(Date.now())); } catch (e3) {}
-        showNotification('恢复完成，正在刷新…', 'success', 1500);
+        if (typeof showNotification === 'function') showNotification('恢复完成，正在刷新…', 'success', 1500);
         setTimeout(() => { try { location.reload(); } catch (e4) {} }, 350);
         // 兜底：万一刷新被拦截，最多 1.2 秒后再试一次（期间保持禁止保存，避免覆盖）
         setTimeout(() => { try { location.reload(); } catch (e5) {} }, 1200);
@@ -578,7 +490,7 @@ async function importAllData(file) {
         window._skipBackup = false;
         console.error('全量导入失败:', err);
         const msg = err && err.message ? err.message : '未知错误';
-        showNotification('导入失败：' + msg, 'error', 5000);
+        if (typeof showNotification === 'function') showNotification('导入失败：' + msg, 'error', 5000);
     }
 }
 
