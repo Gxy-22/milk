@@ -3131,70 +3131,162 @@
     }
 
     function inferPreset(text) {
-        if (/高冷|冷淡|寡言|少言|沉默/.test(text)) return 'gaoleng';
-        if (/傲娇/.test(text)) return 'aojiao';
-        if (/温柔|体贴|轻声/.test(text)) return 'wenrou';
-        if (/年下|弟弟|奶狗|粘人|年轻/.test(text)) return 'nianxia';
-        if (/年上|哥哥|成熟|稳重|大叔|宠/.test(text)) return 'nianshang';
-        if (/阳光|开朗|活泼|元气/.test(text)) return 'yangguang';
+        if (/高冷|冷淡|寡言|少言|沉默|冷酷|惜字如金|话少/.test(text)) return 'gaoleng';
+        if (/傲娇|嘴硬|别扭|口是心非/.test(text)) return 'aojiao';
+        if (/温柔|体贴|轻声|软软|柔和/.test(text)) return 'wenrou';
+        if (/年下|弟弟|奶狗|粘人|年轻|撒娇/.test(text)) return 'nianxia';
+        if (/年上|哥哥|成熟|稳重|大叔|宠|姐姐/.test(text)) return 'nianshang';
+        if (/阳光|开朗|活泼|元气|可爱|甜/.test(text)) return 'yangguang';
         return 'none';
+    }
+
+    function pickOne(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+    function startsWithAny(s, names) {
+        for (var i = 0; i < names.length; i++) {
+            if (names[i] && s.indexOf(names[i]) === 0) return true;
+        }
+        return false;
+    }
+
+    /* 把用户写的自然语言人设，拆成真正能用于改写的说话规则 */
+    function parsePersona(custom) {
+        var t = String(custom || '').trim();
+        var cfg = { callNames: [], catchphrases: [], endings: [], emojis: [], traits: [] };
+        if (!t) return cfg;
+        var m;
+
+        // 称呼：叫我XX / 喊你XX / 称我为XX
+        var callRe = /(?:叫|喊|称)(?:我|你)(?:为|做)?["'「『]?([\u4e00-\u9fa5A-Za-z0-9]{1,6})["'」』]?/g;
+        while ((m = callRe.exec(t))) {
+            if (cfg.callNames.indexOf(m[1]) < 0) cfg.callNames.push(m[1]);
+        }
+        // 「主人 / 陛下」这类带敬称的，也当作称呼（去掉"叫我/喊你"前缀）
+        var lordRe = /([\u4e00-\u9fa5]{1,4})(?:大人|陛下|殿下|主人|少爷|小姐)/g;
+        while ((m = lordRe.exec(t))) {
+            var lord = m[0].replace(/^(?:叫|喊|称)(?:我|你)(?:为|做)?/, '');
+            if (lord && cfg.callNames.indexOf(lord) < 0) cfg.callNames.push(lord);
+        }
+
+        // 明确写出的口癖（先识别，避免被当成句尾语气词重复处理）
+        var habitRe = /(?:口头禅|常说|爱说|喜欢说|总说|口癖)[^，。]{0,3}["'「『]?([^，。"'」』]{1,10})/g;
+        while ((m = habitRe.exec(t))) {
+            var w = m[1].trim().replace(/^["'「『]|["'」』]$/g, '');
+            if (w && cfg.catchphrases.indexOf(w) < 0) cfg.catchphrases.push(w);
+        }
+
+        // 引号里的内容：短语气词→句尾，其它→口癖
+        var qRe = /["'「『]([^"'」』]{1,14})["'」』]/g;
+        var endWord = /^(呀|呢|啦|哦|嘛|喵|鸭|哒|嘞|咯|噢|喔|呐|哈|哼|嘻|呵|嘿|唉|嗯|哟|哩)[呀呢啦哦嘛喵鸭哒嘞咯噢喔呐哈哼嘻呵嘿唉嗯哟哩]{0,2}$/;
+        while ((m = qRe.exec(t))) {
+            var q = m[1].trim();
+            if (!q || cfg.catchphrases.indexOf(q) >= 0) continue;
+            if (endWord.test(q) || q.length <= 2) {
+                if (cfg.endings.indexOf(q) < 0) cfg.endings.push(q);
+            } else if (cfg.catchphrases.indexOf(q) < 0) cfg.catchphrases.push(q);
+        }
+
+        // 描述里出现的 emoji
+        var em = t.match(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu);
+        if (em) cfg.emojis = em.slice(0, 3);
+
+        // 风格特征
+        var traitRules = [
+            { re: /高冷|冷淡|寡言|少言|沉默|冰冷|冷酷|不爱说话|话少|惜字如金|冷冰冰/, k: 'gaoleng' },
+            { re: /傲娇|嘴硬|别扭|口是心非|才不是|哼/, k: 'aojiao' },
+            { re: /温柔|体贴|轻声|软软|柔和|暖|细腻/, k: 'wenrou' },
+            { re: /年下|弟弟|奶狗|粘人|年轻|撒娇/, k: 'nianxia' },
+            { re: /年上|哥哥|成熟|稳重|大叔|宠|姐姐|长辈/, k: 'nianshang' },
+            { re: /阳光|开朗|活泼|元气|可爱|甜|明亮/, k: 'yangguang' },
+            { re: /害羞|内向|社恐|胆小|腼腆|小声/, k: 'shy' },
+            { re: /霸道|强势|总裁|命令|霸总|不许/, k: 'dominant' },
+            { re: /古风|文言|诗意|文艺|古代|公子|阁下|在下/, k: 'classical' },
+            { re: /搞笑|沙雕|幽默|逗比|皮|玩笑/, k: 'funny' },
+            { re: /简短|干脆|利落/, k: 'terse' },
+            { re: /粘人|黏人|依赖|离不开/, k: 'clingy' }
+        ];
+        traitRules.forEach(function (r) {
+            if (r.re.test(t) && cfg.traits.indexOf(r.k) < 0) cfg.traits.push(r.k);
+        });
+        return cfg;
     }
 
     function current() {
         var p = getSetting();
         if (!p || p.enabled === false) return null;
-        var preset = p.preset || 'none';
         var custom = String(p.custom || '').trim();
+        var preset = p.preset || 'none';
         if (preset === 'none' && custom) preset = inferPreset(custom);
-        if (preset === 'none') return null;
-        return { preset: preset, custom: custom };
+        if (preset === 'none' && !custom) return null;
+        return { preset: preset, custom: custom, parsed: parsePersona(custom) };
     }
 
     function applyTone(text) {
         var p = current();
         var s = String(text == null ? '' : text);
+        // 把人设称呼同步给称呼模块，避免"宝贝，康康，……"重复叠加
+        try { global.__cxPersonaCallNames = (p && p.parsed ? p.parsed.callNames : []).slice(); } catch (e) {}
         if (!p || !s) return s;
+        var cfg = p.parsed || { callNames: [], catchphrases: [], endings: [], emojis: [], traits: [] };
+        var traits = cfg.traits.slice();
+        if (p.preset !== 'none' && traits.indexOf(p.preset) < 0) traits.push(p.preset);
         try {
-            if (p.preset === 'gaoleng') {
-                s = s.replace(/[♡✦❤💗💕]/g, '').replace(/[～~]/g, '').replace(/！+/g, '。');
-                // 只保留一两个小句，话少但不丢意思
+            // 口癖前置
+            if (cfg.catchphrases.length && Math.random() < 0.6 && !startsWithAny(s, cfg.catchphrases)) {
+                s = pickOne(cfg.catchphrases) + '，' + s;
+            }
+            // 人设里写的称呼
+            if (cfg.callNames.length && Math.random() < 0.72 && !startsWithAny(s, cfg.callNames)) {
+                s = pickOne(cfg.callNames) + '，' + s;
+            }
+
+            if (traits.indexOf('gaoleng') >= 0 || traits.indexOf('terse') >= 0) {
+                s = s.replace(/[♡✦❤💗💕✨🌸☀️]/g, '').replace(/[～~]/g, '').replace(/！+/g, '。');
                 var parts = s.split(/[，,。！？!?；;]/).map(function (x) { return x.trim(); }).filter(Boolean);
-                if (parts.length) {
-                    if (parts.length > 1 && parts[0].length <= 3) s = parts[0] + '，' + parts[1];
-                    else s = parts[0];
-                }
+                if (parts.length > 1 && parts[0].length <= 3) s = parts[0] + '，' + parts[1];
+                else if (parts.length) s = parts[0];
                 s = s.replace(/(呀|呢|啦|哦|嘛)(?=[。！？!?]|$)/g, '');
                 if (!/^嗯/.test(s) && Math.random() < 0.5) s = '嗯，' + s;
                 if (!/[。！？!?]$/.test(s)) s += '。';
-                return s;
-            }
-            if (p.preset === 'aojiao') {
-                if (Math.random() < 0.45 && !/^哼/.test(s)) s = '哼，' + s;
-                if (Math.random() < 0.3) s = s.replace(/[。]$/, '') + '……才不是特意关心你呢。';
-                return s;
-            }
-            if (p.preset === 'wenrou') {
+            } else if (traits.indexOf('aojiao') >= 0) {
+                if (Math.random() < 0.55 && !/^哼/.test(s)) s = '哼，' + s;
+                if (Math.random() < 0.4) s = s.replace(/[。]$/, '') + '……才不是特意关心你呢。';
+            } else if (traits.indexOf('wenrou') >= 0) {
                 s = s.replace(/！+/g, '～');
-                if (Math.random() < 0.35) s = s.replace(/。$/, '呀。');
-                if (Math.random() < 0.3) s = s.replace(/[。]$/, '') + ' ♡';
-                return s;
-            }
-            if (p.preset === 'nianshang') {
-                if (Math.random() < 0.55 && !/^(小朋友|乖)/.test(s)) s = '小朋友，' + s;
-                else if (Math.random() < 0.35) s = s.replace(/[。]$/, '') + '，乖。';
-                return s;
-            }
-            if (p.preset === 'nianxia') {
-                if (Math.random() < 0.5 && !/^姐姐/.test(s)) s = '姐姐，' + s;
+                if (Math.random() < 0.4) s = s.replace(/。$/, '呀。');
+                if (Math.random() < 0.35) s = s.replace(/[。]$/, '') + ' ♡';
+            } else if (traits.indexOf('nianxia') >= 0 || traits.indexOf('clingy') >= 0) {
+                if (Math.random() < 0.55 && !/^姐姐/.test(s)) s = '姐姐，' + s;
                 s = s.replace(/。$/, '！');
                 if (Math.random() < 0.25) s = s.replace(/[！!]$/, '～');
-                return s;
-            }
-            if (p.preset === 'yangguang') {
+            } else if (traits.indexOf('nianshang') >= 0) {
+                if (Math.random() < 0.6 && !/^(小朋友|乖)/.test(s)) s = '小朋友，' + s;
+                else if (Math.random() < 0.4) s = s.replace(/[。]$/, '') + '，乖。';
+            } else if (traits.indexOf('yangguang') >= 0) {
                 s = s.replace(/。$/, '！');
-                if (Math.random() < 0.3) s += ' ☀️';
-                return s;
+                if (Math.random() < 0.4) s += ' ☀️';
+            } else if (traits.indexOf('shy') >= 0) {
+                if (Math.random() < 0.6 && !/^(……|\.\.\.)/.test(s)) s = '……' + s;
+                s = s.replace(/[！!]/g, '。');
+            } else if (traits.indexOf('dominant') >= 0) {
+                s = s.replace(/(好不好|好吗|可以吗|要不要)/g, '听话');
+                if (Math.random() < 0.4 && !/^听话/.test(s)) s = '听话，' + s;
+                s = s.replace(/[～~]/g, '');
+            } else if (traits.indexOf('classical') >= 0) {
+                s = s.replace(/我们/g, '@@w').replace(/你们/g, '@@n')
+                     .replace(/我/g, '在下').replace(/你/g, '姑娘')
+                     .replace(/@@w/g, '我等').replace(/@@n/g, '诸位');
+                s = s.replace(/[。]$/, '……罢了。');
+            } else if (traits.indexOf('funny') >= 0) {
+                if (Math.random() < 0.4 && !/^哈/.test(s)) s = '哈哈哈，' + s;
+                s = s.replace(/。$/, '！');
             }
+
+            // 句尾语气词（来自自定义描述）
+            if (cfg.endings.length) {
+                s = s.replace(/[。！？!?～~]+$/, '') + pickOne(cfg.endings);
+            }
+            // 自定义描述里出现的 emoji
+            if (cfg.emojis.length && Math.random() < 0.5) s += pickOne(cfg.emojis);
         } catch (e) {}
         return s;
     }
@@ -3217,7 +3309,10 @@
             '.cx-persona-custom-label{font-size:12px;color:var(--text-secondary);margin-bottom:6px}' +
             '.cx-persona-custom{width:100%;box-sizing:border-box;border:1px solid var(--border-color);border-radius:12px;padding:10px;font-size:13px;background:var(--primary-bg);color:var(--text-primary);resize:vertical;font-family:var(--font-family);min-height:66px}' +
             '.cx-persona-enable{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-primary);margin-top:10px;cursor:pointer}' +
-            '.cx-persona-enable input{width:16px;height:16px;accent-color:var(--accent-color)}';
+            '.cx-persona-enable input{width:16px;height:16px;accent-color:var(--accent-color)}' +
+            '.cx-persona-preview{margin-top:12px;display:flex;flex-direction:column;gap:8px}' +
+            '.cx-persona-preview .modal-btn{align-self:flex-start;padding:6px 16px;font-size:12px}' +
+            '.cx-persona-preview-out{opacity:.9;min-height:44px}';
         document.head.appendChild(style);
     }
 
@@ -3251,12 +3346,16 @@
             '<div class="modal-content">' +
             '  <div class="modal-title"><i class="fas fa-user-tag"></i><span>自定义人设</span></div>' +
             '  <div class="cx-persona-wrap">' +
-            '    <p class="cx-persona-tip">选一种人设后，梦角的说话语气会跟着变；也可以自己描述。</p>' +
+            '    <p class="cx-persona-tip">梦角会按你填的描述说话。写清身份、说话方式、口癖、怎么称呼你，效果更明显；记得勾选启用。</p>' +
             '    <div class="cx-persona-chips" id="cx-persona-chips"></div>' +
             '    <div class="cx-persona-desc-line" id="cx-persona-desc-line"></div>' +
-            '    <div class="cx-persona-custom-label">自定义描述（可选）</div>' +
-            '    <textarea id="cx-persona-custom" class="cx-persona-custom" rows="3" maxlength="120" placeholder="例如：三十岁的哥哥，沉稳温柔，话不多，会叫我小朋友"></textarea>' +
+            '    <div class="cx-persona-custom-label">自定义描述（会真正写进回复）</div>' +
+            '    <textarea id="cx-persona-custom" class="cx-persona-custom" rows="3" maxlength="120" placeholder="例如：冷淡的吸血鬼，话少，叫我主人，口头禅是「呵」，句尾爱带「呢」"></textarea>' +
             '    <label class="cx-persona-enable"><input type="checkbox" id="cx-persona-enabled"> 启用自定义人设</label>' +
+            '    <div class="cx-persona-preview">' +
+            '      <button type="button" class="modal-btn modal-btn-secondary" id="cx-persona-preview-btn">预览效果</button>' +
+            '      <textarea id="cx-persona-preview-out" class="cx-persona-custom cx-persona-preview-out" rows="2" readonly placeholder="点上面的按钮，看看一句回复按你的人设会怎么说"></textarea>' +
+            '    </div>' +
             '  </div>' +
             '  <div class="modal-buttons">' +
             '    <button class="modal-btn modal-btn-secondary" id="cx-persona-cancel">关闭</button>' +
@@ -3268,6 +3367,38 @@
         modal.querySelector('#cx-persona-cancel').addEventListener('click', close);
         modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
         modal.querySelector('#cx-persona-save').addEventListener('click', savePersona);
+        modal.querySelector('#cx-persona-preview-btn').addEventListener('click', previewPersona);
+    }
+
+    // 用一句示例回复，即时预览人设改写效果（不改动已保存的设置）
+    function previewPersona() {
+        var customEl = document.getElementById('cx-persona-custom');
+        var out = document.getElementById('cx-persona-preview-out');
+        if (!out) return;
+        var sample = '辛苦啦，快去休息一下 ♡ 明天见！';
+        var had = false;
+        var backup;
+        try {
+            if (typeof settings !== 'undefined' && settings) {
+                had = Object.prototype.hasOwnProperty.call(settings, 'cxPersona');
+                backup = settings.cxPersona;
+                settings.cxPersona = {
+                    enabled: true,
+                    preset: selected || 'none',
+                    custom: customEl ? customEl.value.trim() : ''
+                };
+            }
+            out.value = applyTone(sample);
+        } catch (e) {
+            out.value = sample;
+        } finally {
+            try {
+                if (typeof settings !== 'undefined' && settings) {
+                    if (had) settings.cxPersona = backup;
+                    else delete settings.cxPersona;
+                }
+            } catch (e) {}
+        }
     }
 
     function open() {
