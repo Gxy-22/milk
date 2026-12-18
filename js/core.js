@@ -1228,6 +1228,8 @@ function cxApplyCallName(text) {
         var t = text.trim();
         if (!t) return text;
         if (!/[\u4e00-\u9fa5A-Za-z0-9]/.test(t)) return text; // 纯符号/表情不喊
+        // 自定义人设已经带了“小朋友，/姐姐，/乖，”，不要叠成“康康，小朋友，……”。
+        if (/^(小朋友|姐姐|乖)[，,、]/.test(t)) return text;
         var names = cxCallNamesEffective();
         if (!names.length) return text;
         for (var i = 0; i < names.length; i++) {
