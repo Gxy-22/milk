@@ -3263,14 +3263,18 @@
         if (!p || !s) return s;
         var cfg = p.parsed || { callNames: [], catchphrases: [], endings: [], emojis: [], traits: [] };
         var traits = cfg.traits.slice();
+        // 用户在「梦角喊我」面板配置过称呼时，称呼完全交给那里按优先级加；人设不再抢加预设称呼，
+        // 否则会盖掉用户设置（用户明明设了称呼，梦角却一直喊“小朋友/姐姐/乖”）。
+        var hasCustomCall = false;
+        try { hasCustomCall = !!(global.CXCallName && global.CXCallName.hasCustom && global.CXCallName.hasCustom()); } catch (e) {}
         if (p.preset !== 'none' && traits.indexOf(p.preset) < 0) traits.push(p.preset);
         try {
             // 口癖前置
             if (cfg.catchphrases.length && Math.random() < 0.6 && !startsWithAny(s, cfg.catchphrases)) {
                 s = pickOne(cfg.catchphrases) + '，' + s;
             }
-            // 人设里写的称呼
-            if (cfg.callNames.length && Math.random() < 0.72 && !startsWithAny(s, cfg.callNames)) {
+            // 人设里写的称呼（用户已在「梦角喊我」设了称呼时不加，避免盖掉用户设置）
+            if (!hasCustomCall && cfg.callNames.length && Math.random() < 0.72 && !startsWithAny(s, cfg.callNames)) {
                 s = pickOne(cfg.callNames) + '，' + s;
             }
 
@@ -3290,12 +3294,12 @@
                 if (Math.random() < 0.4) s = s.replace(/。$/, '呀。');
                 if (Math.random() < 0.35) s = s.replace(/[。]$/, '') + ' ♡';
             } else if (traits.indexOf('nianxia') >= 0 || traits.indexOf('clingy') >= 0) {
-                if (Math.random() < 0.55 && !/^姐姐/.test(s)) s = '姐姐，' + s;
+                if (!hasCustomCall && Math.random() < 0.55 && !/^姐姐/.test(s)) s = '姐姐，' + s;
                 s = s.replace(/。$/, '！');
                 if (Math.random() < 0.25) s = s.replace(/[！!]$/, '～');
             } else if (traits.indexOf('nianshang') >= 0) {
-                if (Math.random() < 0.6 && !/^(小朋友|乖)/.test(s)) s = '小朋友，' + s;
-                else if (Math.random() < 0.4) s = s.replace(/[。]$/, '') + '，乖。';
+                if (!hasCustomCall && Math.random() < 0.6 && !/^(小朋友|乖)/.test(s)) s = '小朋友，' + s;
+                else if (!hasCustomCall && Math.random() < 0.4) s = s.replace(/[。]$/, '') + '，乖。';
             } else if (traits.indexOf('yangguang') >= 0) {
                 s = s.replace(/。$/, '！');
                 if (Math.random() < 0.4) s += ' ☀️';
@@ -3304,7 +3308,7 @@
                 s = s.replace(/[！!]/g, '。');
             } else if (traits.indexOf('dominant') >= 0) {
                 s = s.replace(/(好不好|好吗|可以吗|要不要)/g, '听话');
-                if (Math.random() < 0.4 && !/^听话/.test(s)) s = '听话，' + s;
+                if (!hasCustomCall && Math.random() < 0.4 && !/^听话/.test(s)) s = '听话，' + s;
                 s = s.replace(/[～~]/g, '');
             } else if (traits.indexOf('classical') >= 0) {
                 s = s.replace(/我们/g, '@@w').replace(/你们/g, '@@n')
