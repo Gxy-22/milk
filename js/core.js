@@ -1221,6 +1221,55 @@ function cxCallNamesEffective() {
     if (!my || my === '我' || my === 'user') return [];
     return [my];
 }
+// 用户在「梦角喊我」面板里真正配置过称呼（非空即算配置过，优先于人设预设称呼）
+function cxCallHasCustom() { return cxCallNamesList().length > 0; }
+
+// 按位置加权挑称呼：越靠前权重越高（第1个 n，第2个 n-1 …… 最后1个 1）。
+// 只做一次“避免连续重复”的轻度重抽，保证排在最前面的仍然是出现最多的。
+function cxCallWeightedPick(names) {
+    if (!names || !names.length) return '';
+    if (names.length === 1) return names[0];
+    var weights = [], total = 0, i;
+    for (i = 0; i < names.length; i++) { var w = names.length - i; weights.push(w); total += w; }
+    function draw() {
+        var r = Math.random() * total, acc = 0;
+        for (var j = 0; j < names.length; j++) {
+            acc += weights[j];
+            if (r < acc) return names[j];
+        }
+        return names[names.length - 1];
+    }
+    var pick = draw();
+    if (pick === __cxCallLastPicked) {
+        var again = draw();
+        if (again !== pick) pick = again;
+    }
+    return pick;
+}
+
+// 预设/人设自带的称呼前缀：当用户配置了自定义称呼时，这些前缀要让位给用户设置
+var CX_PERSONA_CALL_PREFIX = ['小朋友', '姐姐', '乖乖', '乖', '听话', '宝贝', '宝宝'];
+function cxStripLeadingCall(t) {
+    var s = String(t || '');
+    var custom = cxCallNamesList();
+    // 用户自己设置的称呼不能被剥掉（比如用户就把“宝宝”设为称呼）
+    var list = CX_PERSONA_CALL_PREFIX.filter(function (n) { return custom.indexOf(n) < 0; });
+    try {
+        var pc = (window.__cxPersonaCallNames || []).filter(function (n) { return custom.indexOf(n) < 0; });
+        list = list.concat(pc);
+    } catch (e) {}
+    // 长的先匹配，避免“乖”抢先吃掉“乖乖”
+    list.sort(function (a, b) { return String(b).length - String(a).length; });
+    for (var i = 0; i < list.length; i++) {
+        var pn = String(list[i] || '').trim();
+        if (!pn) continue;
+        var esc = pn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        var re = new RegExp('^' + esc + '[，,、]\\s*');
+        if (re.test(s)) return s.replace(re, '');
+    }
+    return s;
+}
+
 function cxApplyCallName(text) {
     try {
         if (!cxCallNamesEnabled()) return text;
@@ -1228,28 +1277,32 @@ function cxApplyCallName(text) {
         var t = text.trim();
         if (!t) return text;
         if (!/[\u4e00-\u9fa5A-Za-z0-9]/.test(t)) return text; // 纯符号/表情不喊
-        // 自定义人设已经带了“小朋友，/姐姐，/乖，”，不要叠成“康康，小朋友，……”。
-        if (/^(小朋友|姐姐|乖)[，,、]/.test(t)) return text;
-        // 人设里自定义了称呼（如“宝贝，/主人，/陛下，”），同样不要再叠用户名
-        try {
-            var _pcNames = window.__cxPersonaCallNames || [];
-            for (var _pi = 0; _pi < _pcNames.length; _pi++) {
-                var _pn = String(_pcNames[_pi] || '').trim();
-                if (_pn && t.indexOf(_pn) === 0) return text;
-            }
-        } catch (e) {}
+
         var names = cxCallNamesEffective();
         if (!names.length) return text;
+
+        var hasCustom = cxCallHasCustom();
+        if (hasCustom) {
+            // 用户已设置自己的称呼：把人设/预设称呼前缀剥掉，避免“康康，小朋友，……”这种叠加，并让用户称呼真正生效
+            var stripped = cxStripLeadingCall(t);
+            if (stripped && stripped !== t) t = stripped;
+        } else {
+            // 没配置自定义称呼（只用“我的昵称”兜底）：尊重人设称呼，不叠加
+            if (/^(小朋友|姐姐|乖|听话)[，,、]/.test(t)) return text;
+            try {
+                var _pcNames = window.__cxPersonaCallNames || [];
+                for (var _pi = 0; _pi < _pcNames.length; _pi++) {
+                    var _pn = String(_pcNames[_pi] || '').trim();
+                    if (_pn && t.indexOf(_pn) === 0) return text;
+                }
+            } catch (e) {}
+        }
+
+        // 已经以某个称呼开头，不重复加
         for (var i = 0; i < names.length; i++) {
-            if (t.indexOf(names[i]) === 0) return text; // 已经以称呼开头，不重复加
+            if (t.indexOf(names[i]) === 0) return text;
         }
-        var pickName = names[Math.floor(Math.random() * names.length)];
-        if (names.length > 1) {
-            var guard = 0;
-            while (pickName === __cxCallLastPicked && guard++ < 12) {
-                pickName = names[Math.floor(Math.random() * names.length)];
-            }
-        }
+        var pickName = cxCallWeightedPick(names);
         __cxCallLastPicked = pickName;
         var puncts = ['，', '，', '，', '！', '～'];
         return pickName + puncts[Math.floor(Math.random() * puncts.length)] + t;
@@ -1260,7 +1313,10 @@ window.CXCallName = {
     apply: cxApplyCallName,
     getNames: cxCallNamesList,
     effectiveNames: cxCallNamesEffective,
-    isOn: cxCallNamesEnabled
+    isOn: cxCallNamesEnabled,
+    hasCustom: cxCallHasCustom,
+    stripLeading: cxStripLeadingCall,
+    weightedPick: cxCallWeightedPick
 };
 
 const addMessage = (message) => {
@@ -2568,9 +2624,9 @@ document.addEventListener('DOMContentLoaded', function() {
             '      <input type="checkbox" id="cx-call-on" style="width:17px;height:17px;accent-color:var(--accent-color);flex-shrink:0;">' +
             '      <span style="flex:1;"><b>梦角发消息时喊我</b><div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">每次梦角发文字消息，开头随机加一个称呼（图片/系统消息不加）</div></span>' +
             '    </label>' +
-            '    <div style="font-weight:600;margin-bottom:6px;">称呼列表（一行一个，随机挑）</div>' +
+            '    <div style="font-weight:600;margin-bottom:6px;">称呼列表（一行一个，越靠前叫得越多）</div>' +
             '    <textarea id="cx-call-names" rows="5" placeholder="每行一个称呼，比如：&#10;宝宝&#10;小笨蛋&#10;老婆&#10;……留空就用「我的昵称」" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border-color);border-radius:10px;background:var(--primary-bg);color:var(--text-primary);font-size:13px;line-height:1.7;resize:vertical;outline:none;"></textarea>' +
-            '    <div style="font-size:11px;color:var(--text-secondary);margin:6px 0 12px;line-height:1.6;">留空时：用你在设置里填的「我的昵称」当作唯一称呼（默认昵称是「我」时不加）。同一个称呼不会连续出现；如果消息本来就以称呼开头，不会重复加。</div>' +
+            '    <div style="font-size:11px;color:var(--text-secondary);margin:6px 0 12px;line-height:1.6;"><b>有等级：</b>排在第一行的叫得最多，往下依次递减——把最想听的称呼放第一行。<br>设置了这里的称呼后，会以这里为准，不再被人设预设的「小朋友/姐姐」等盖掉。<br>留空时：用「我的昵称」当唯一称呼（默认「我」时不加）；同一称呼不会连着出现，消息本就以称呼开头时不重复加。</div>' +
             '    <div style="display:flex;gap:8px;">' +
             '      <button type="button" id="cx-call-test" class="modal-btn modal-btn-secondary" style="flex:1;padding:10px 8px;font-size:12.5px;">试一句</button>' +
             '      <button type="button" id="cx-call-save" class="modal-btn modal-btn-primary" style="flex:1;padding:10px 8px;font-size:12.5px;">保存</button>' +
@@ -2616,7 +2672,7 @@ document.addEventListener('DOMContentLoaded', function() {
             var sample = global.cxApplyCallName('今天过得怎么样？');
             previewEl.style.display = 'block';
             previewEl.textContent = '梦角会这样说：' + sample;
-            statusEl.textContent = '试试多次点「试一句」，每次会随机换一个称呼。';
+            statusEl.textContent = '多次点「试一句」：越靠前的称呼出现越多（第一行最多）。';
         });
         function closeModal() {
             try { if (typeof hideModal === 'function') hideModal(m); else m.style.display = 'none'; } catch (e) { m.style.display = 'none'; }
