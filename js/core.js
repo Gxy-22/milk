@@ -1264,7 +1264,7 @@ function cxStripLeadingCall(t) {
         var pn = String(list[i] || '').trim();
         if (!pn) continue;
         var esc = pn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        var re = new RegExp('^' + esc + '[，,、]\\s*');
+        var re = new RegExp('^' + esc + '[，,、！!～~。.]\\s*');
         if (re.test(s)) return s.replace(re, '');
     }
     return s;
