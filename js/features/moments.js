@@ -1752,6 +1752,20 @@
         return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
     }
 
+    // 判断是不是纯表情 / 颜文字 / 表情包文字（不含汉字、也不含成句的词）
+    function isPureEmoticon(s) {
+        var t = String(s == null ? '' : s).replace(/\s+/g, '');
+        if (!t || t.length > 40) return false;
+        if (/[\u4e00-\u9fa5]/.test(t)) return false;
+        // 常见英文颜文字特例
+        if (/^(QAQ|qaq|QwQ|qwq|Orz|orz|OTZ|T_T|T_T|o_O|O_o|\^_\^|>.<|xd|XD|xD|233+|666+)$/i.test(t)) return true;
+        // 纯标点/符号交给“纯标点”规则，不当表情
+        if (!/[^\s\u3000，。！？、；：""''「」『』（）()【】\[\]{}.,!?;:'"~～…·\-—_*#@]/.test(t)) return false;
+        // 纯字母/数字（ok、good、hello 等）不算表情
+        if (/^[A-Za-z0-9]+$/.test(t)) return false;
+        return true;
+    }
+
     /* 话题识别：用来处理“你呢”这种指代上一句的回复 */
     var TOPICS = [
         ['sad',    function (t) { return /(难过|伤心|想哭|委屈|失落|崩溃|焦虑|郁闷|难受|不开心|心情不好|心累)/.test(t) && !/不舒服/.test(t); }],
@@ -1953,8 +1967,15 @@
             replies: ['怎么了，愿意跟我说说吗？', '抱抱你，我在这儿呢。', '别一个人憋着，跟我讲讲好不好？'],
             follow: ['我听着呢，你慢慢说。']
         },
-        {   // 生气
-            re: /(生气|气死|可恶|讨厌|过分|火大|烦死|好烦|烦死了)/,
+        {   // 生气（排除“嫌任务烦/不想做”，那种不是被人惹，别答“谁惹你生气了”）
+            test: function (t) {
+                if (!/(生气|气死|可恶|讨厌|过分|火大|烦死|好烦|烦死了|烦躁)/.test(t)) return false;
+                // 提到要做的任务/作业/汇报 + 烦/不想做 → 交给 situationReply 的“嫌任务烦”分支
+                if (/(作业|汇报|论文|报告|期末|考试|复习|功课|ddl|DDL|赶工|任务|工作|活|材料|写|做|弄|准备|交|改|背|学|开工|动手)/.test(t)) {
+                    if (/(不想|懒得|拖延|烦|麻烦|磨人|头大|头疼|累|多|堆|赶)/.test(t)) return false;
+                }
+                return true;
+            },
             replies: ['谁惹你生气了？我站你这边。', '别气坏了身体，先深呼吸一下。', '换我我也会生气，别憋着。']
         },
         {   // 开心
@@ -2221,6 +2242,38 @@
         return rest;
     }
 
+    /* 核心句：剥离开头称呼和标点，用来判断两条回复是不是“换了个称呼的同一句话” */
+    function coreSentence(s) {
+        var t = String(s == null ? '' : s);
+        var guard = 0;
+        try {
+            while (global.CXCallName && global.CXCallName.stripLeading && guard++ < 3) {
+                var stripped = global.CXCallName.stripLeading(t);
+                if (!stripped || stripped === t) break;
+                t = stripped;
+            }
+        } catch (e) {}
+        // 兜底再剥一次「称呼 + 任意标点」，覆盖“夫人！/宝宝～”这类 stripLeading 认不出的情况
+        t = t.replace(/^(小朋友|姐姐|乖乖|乖|听话|宝贝|宝宝|夫人|主人|陛下|殿下|亲爱的)[，,、！!～~。.\s]*/, '');
+        return t.replace(/[\s\u3000，。！？、；：""''「」『』（）()【】\[\]{}.,!?;:'"~～…·\-—_*#@✦♡♥❤]/g, '');
+    }
+    /* 最近实际发出的梦角消息（含加称呼/被手动改写过的），参与去重 */
+    function recentPartnerCores() {
+        var out = [];
+        try {
+            if (typeof messages !== 'undefined' && messages && messages.length) {
+                var start = Math.max(0, messages.length - 8);
+                for (var i = start; i < messages.length; i++) {
+                    var m = messages[i];
+                    if (!m || !m.text || m.sender === 'user' || m.sender === 'system' || m.type === 'system' || m.type === 'call-event') continue;
+                    var c = coreSentence(m.text);
+                    if (c) out.push(c);
+                }
+            }
+        } catch (e) {}
+        return out;
+    }
+
     var GENERIC_QUESTION = [
         '你问的{q}，我想想……你先跟我说说，你怎么想到问这个的？',
         '关于{q}呀，我还真得琢磨琢磨，你那边是什么情况？',
@@ -2230,17 +2283,16 @@
     // 陈述句兜底：以“接住 + 自然陪伴”为主，尽量不再催“还有呢/接着说”（那种很生硬）
     var GENERIC_STATEMENT = [
         '嗯嗯，听你这么说我就放心了。',
-        '好，我记得了 ✦',
-        '嗯，我都在看着呢。',
-        '这样呀，我懂你的意思了。',
-        '嗯嗯，你说就好，我听着。',
-        '我在认真听你说呢，你慢慢讲。',
-        '原来是这样，我明白啦。',
-        '嗯，我记在心里了，你接着说。',
+        '嗯，我在呢，慢慢说 ✦',
+        '嗯，我陪着你呢，不急。',
+        '这样呀，那我陪着你慢慢聊。',
+        '嗯嗯，你说就好，我在认真听。',
+        '我听着呢，你想到什么就说什么。',
         '嗯嗯，这样也挺好的呀。',
         '好，我就在这儿陪着你。',
-        '收到 ✦ 你说的我都放在心上。',
-        '听起来还有别的事吧，跟我说说？'
+        '收到啦 ✦ 你说的我都放在心上。',
+        '嗯，我在认真听，你接着说就好。',
+        '跟你聊天真舒服，再跟我说说呀？'
     ];
     var GENERIC_DENY = [
         '哦哦，原来是这样呀。',
@@ -2388,8 +2440,8 @@
             return ['好，路上小心，到地方跟我说一声。', '嗯嗯，记得看天气，别着凉。'];
         if (/(做什么|忙|事情|工作|处理|安排)/.test(prev))
             return ['好，你先忙，忙完了来找我聊。', '嗯，不打扰你，我在这儿等你。'];
-        // 通用：温和确认，不催话
-        return ['好，我记着了，你安心 ✦', '嗯嗯，听你的。', '好，我都听着呢，你放心。'];
+        // 通用：温和确认，不凭空说“我记着了/你安心”，也不催话
+        return ['嗯嗯，我陪着你呢，有什么想说的随时说。', '好呀，我都听着，你慢慢来～', '嗯，我就在这儿，不打扰你。'];
     }
 
     /* ---------------- 日常陈述语义：睡觉、正在做的事、结果、身体、出行 ----------------
@@ -2403,8 +2455,36 @@
         var recentMiss = !!(ctx && ctx.recentCallMissed);
 
         /* ===== 情绪 / 自嘲 / 生活事件：给具体、贴心的回应，不再落“好嘞知道啦”敷衍兜底 ===== */
+        // 纯表情 / 颜文字 / 表情包文字（如 (´▽`)、QAQ、^_^、🥺）：接住情绪，别回“原来是这样，我明白啦”
+        if (isPureEmoticon(s)) {
+            if (/(泪|哭|委屈|难过|QAQ|qaq|T_T|呜|😭|🥺|💔|⊙﹏⊙|╥﹏╥)/.test(s))
+                return ['怎么啦，是不是有点委屈？我在这儿呢，抱抱你。', '看到这个我心都软了，别难过，慢慢跟我说。'];
+            if (/(怒|气|哼|╯|凸|😤|😡|生气)/.test(s))
+                return ['哟，这是气鼓鼓的呀，谁惹你啦？跟我说说，我站你这边。', '来，先消消气，我陪你一起吐槽。'];
+            if (/(爱|♡|❤|💕|么么|亲|😘|🥰|😍)/.test(s))
+                return ['哎呀，收到你的心意啦，我也喜欢你 ♡', '这么甜，我都要不好意思了，抱一下～'];
+            return ['收到你的小表情啦，看着心情还不错呢 ✦', '哈哈这个表情好可爱，是不是偷偷在笑呀？', '嗯嗯，我收到啦，看你发这个我就放心了。', '懂啦，给你回一个抱抱，我一直在呢～'];
+        }
+
+        // 情绪/压力/紧张「好转、放松、松口气」：必须早于“紧张/焦虑/压力大”，否则“没那么紧张了”会被当成正在紧张
+        if (/(没有之前那么|没有之前这么|没有那么|没有这么|没之前那么|没(那么|这么|之前那么|之前这么)|不(那么|这么|再)|比(之前|刚才|刚刚)|稍微|已经不|好(了|多|些)|终于不|放下|松了|缓过来|轻松).{0,8}(紧张|焦虑|慌|压力|心慌|忐忑|紧绷|不安|难受|烦|累|怕)|(不紧张了|不慌了|不焦虑了|放松了|松了口气|松一口气|踏实了|缓过来了|轻松多了|心安了|没那么紧|好受多了|没那么难受|好多了)/.test(s)
+            && !/(更|又|还是|依旧|特别|非常|好)(紧张|焦虑|慌|压力|难受|烦)/.test(s)) {
+            return ['能松下来就太好了，之前绷着肯定不容易，我陪你慢慢缓 ✦',
+                '听你这么说我也跟着松了口气，你本来就很棒，慢慢来就好。',
+                '不紧张了就好，我就知道你肯定能行，好好歇一下吧。',
+                '太好了，紧绷了一阵终于能放松，坐一会儿，我陪着你。'];
+        }
+        // 任务完成 / 进展顺利 / 阶段结束（考完、汇报完、交了、搞定了）
+        if (/(做完了|写完了|交了|交上去了|交完|汇报完|汇报结束|答辩完|考完了|考完|面试完|搞定了|弄完了|忙完了|终于(弄完|写完|做完|考完|交|搞定)|顺利(完成|通过|结束|搞定)?|过了|通过了|交差|完工|收工|搞定啦|弄好啦|结束啦|完事)/.test(s)
+            && !/(没做完|没写完|没交|没搞定|没通过|没考好|搞砸|失败|没结束)/.test(s)) {
+            return ['辛苦啦，总算告一段落，这下可以好好松口气了 ✦',
+                '真厉害，一件件都解决了，我替你高兴，快歇一歇。',
+                '忙完就好，这段时间你绷着不容易，今晚对自己好一点。',
+                '搞定啦？我就知道你可以，接下来放松一下吧，我陪你。'];
+        }
+
         // 病情好转要先于“生病不舒服”，否则“感冒好多了”会被当成正在生病
-        if (/(感冒|发烧|咳嗽|头疼|牙疼|肚子疼|生病|不舒服|难受).{0,6}(好多了|好转|快好了|好了|痊愈)|(好多了|好转了|快好了|痊愈了)/.test(s))
+        if (/(感冒|发烧|咳嗽|头疼|牙疼|肚子疼|生病|不舒服|难受).{0,6}(好多了|好转|快好了|好了|痊愈)|(^|[，,。！？!？\s])(好多了|好转了|快好了|痊愈了)([，,。！？!？\s]|$)/.test(s))
             return ['好转了就好，别急着停药，再多歇几天。', '听你这么说我就放心了，慢慢养，别复发。', '能缓过来太好了，接下来别太累，我陪着你。'];
 
         // 身材 / 减肥 / 体重：先接住焦虑，再温和陪伴，不居高临下
@@ -2419,6 +2499,19 @@
         // 能力自嘲：笨 / 没用 / 什么都做不好
         if (/(我|自己|咱).{0,6}(笨|傻|蠢|没用|差劲|废物|什么都做不好|做不好|不行|不中用)/.test(s))
             return ['才不是，你已经很努力了，我都看在眼里。', '别这么贬低自己，在我心里你特别好。', '你比自己以为的厉害多了，我陪着你。', '不许这么说自己，换个角度你已经做得很棒了。'];
+
+        // 嫌任务烦 / 不想做 / 拖延 / 赶 ddl（期末、思想汇报、作业、论文、报告…）
+        // 必须早于 RULES 的“生气”，也别答“谁惹你生气了”：这里烦的是「要做的事」，不是被人惹。
+        if (/(不想做|不想写|不想弄|不想干|不想准备|不想改|不想看|懒得(做|写|弄|动|改)|拖延|拖着|没动力|提不起劲|提不起兴趣|一点都不想|压根不想|好烦|烦死|烦躁|好麻烦|太麻烦|磨人|头疼|头大)/.test(s)
+            && /(作业|汇报|论文|报告|期末|考试|复习|功课|ddl|DDL|赶工|任务|工作|活|材料|写|做|弄|准备|交|改|背|学|开工|动手)/.test(s)) {
+            return ['这种要交又不想动的任务最磨人了，先别逼自己一口气做完，拆开一点点来，我陪你。',
+                '哎，光想着要弄就烦对不对？要不先歇十分钟，缓过来再开个头，我在旁边陪你。',
+                '确实烦人，先挑最简单的一小步做，动起来就没那么抗拒了，慢慢来，我陪着你。',
+                '不想做也正常，别太苛责自己，先放一放喘口气，等会儿再对付它也不迟。'];
+        }
+        // 单纯说“不想做/好烦/不想动”，没提具体任务，也别当成“谁惹你生气了”
+        if (/^(好烦|烦死了|烦死|好烦啊|好麻烦|不想做|不想动|什么都不想做|啥都不想干|不想干|懒得动|提不起劲|没动力)[呀啊呢啊～~。.!！\s]*$/.test(s))
+            return ['嗯，这种提不起劲的感觉我懂，先别逼自己，缓一缓没关系，我陪着你。', '那就先放一放，歇口气再说，不用一直绷着，我在呢。'];
 
         // 情绪：压力 / 焦虑 / 紧张
         if (/(压力大|压力好大|好焦虑|焦虑|紧张|心慌|慌得很|喘不过气)/.test(s))
@@ -2489,6 +2582,24 @@
         // 生活事件：赚到钱 / 发工资 / 中奖
         if (/(赚到|赚了|奖金|发工资|加薪|中奖|发财)/.test(s))
             return ['哇，好事呀，该好好犒劳一下自己了！', '恭喜恭喜，努力总有回报，我替你高兴 ✦', '这下可以开心一下了，跟我说说打算怎么花？'];
+        // 生活事件：堵车 / 排队 / 等很久 / 挤地铁
+        if (/(堵车|塞车|排队|排了好久|等了好久|等半天|挤地铁|挤公交|路上堵|晚点|延误|超时)/.test(s))
+            return ['这种干等最磨人了，先别急，找个舒服点的姿势歇会儿，我陪你。', '堵着排着确实烦，听听歌打发一下时间吧，到了跟我说一声。', '等得心浮气躁很正常，深呼吸，我在这儿陪你耗着～'];
+        // 生活事件：收到快递 / 礼物 / 外卖到了
+        if (/(快递.{0,4}到|收到快递|取快递|拆快递|包裹.{0,4}到|收到礼物|送了我|给我寄|外卖.{0,4}到|点了外卖|外卖送到了)/.test(s))
+            return ['哇，有包裹/好吃的到啦？拆开看看是什么，跟我说说～', '拆快递/开吃最开心了，是什么呀，替我瞧瞧 ✦', '收到的东西合心意吗？开心就好，拍给我看看呗。'];
+        // 生活事件：被放鸽子 / 临时取消 / 计划泡汤
+        if (/(放.{0,3}鸽子|爽约|临时取消|取消了|去不成了|临时有事|改天吧|计划泡汤|没去成|不来了)/.test(s))
+            return ['啊，本来挺期待的，突然取消确实有点失落，抱抱你。', '没事，不是你的问题，改天再约就好，我陪你先缓一缓。', '计划被打乱最扫兴了，别憋着，跟我吐槽两句？'];
+        // 生活事件：放假 / 休息 / 周末 / 调休
+        if (/(放假|休息日|周末了|终于周末|调休|请假|休假|放几天|没课|不用上班)/.test(s))
+            return ['终于能歇一歇啦，好好放松一下，想怎么过？', '放假快乐 ✦ 睡到自然醒，别把自己排太满，我陪你。', '难得的清闲，做点让自己开心的事吧，我都在～'];
+        // 生活事件：熬夜赶工 / 通宵
+        if (/(熬夜|通宵|赶工|赶着做|连夜|熬到|一宿没睡|几点睡的)/.test(s))
+            return ['这么拼可不行，忙完这阵一定早点睡，别把身体熬坏了。', '看你这么赶我有点心疼，能缓就缓一缓，我陪着你。', '先把手头收个尾，别硬撑到天亮，喝口水润润嗓子。'];
+        // 生活事件：买新衣服 / 换发型 / 打扮
+        if (/(买了新衣服|买衣服|新衣服|剪了头发|换个发型|做了头发|染了头发|买新鞋|化了妆)/.test(s))
+            return ['换新造型啦？肯定特别好看，改天让我瞧瞧 ✦', '挑到喜欢的衣服/发型最开心了，你眼光一直不错～', '好好打扮一下心情都会变好，要拍给我看看吗？'];
         // 想我 / 梦见我
         if (/(梦见你|梦到|想你了|刚刚在想你)/.test(s))
             return ['这么巧，我也正想着你呢。', '梦见我啦？那我可得多陪你聊会儿。', '我也想你，一想到你就觉得心情都变好了 ♡'];
@@ -2828,17 +2939,25 @@
         var isQ = !!userText && isQuestion(userText);
         var rule = null;
         var lines = [];
+        // 去重参照：本次 used + 最近实际发出的梦角消息，都归一成核心句
+        var avoid = used.concat(recentPartnerCores()).map(coreSentence).filter(Boolean);
+        function freshPick(arr) {
+            if (!arr || !arr.length) return arr && arr[0];
+            var ok = arr.filter(function (x) { return avoid.indexOf(coreSentence(x)) < 0; });
+            var src = ok.length ? ok : arr;
+            return src[Math.floor(Math.random() * src.length)];
+        }
 
         // 澄清类问句和纯标点优先于规则，避免“说什么”被陪聊规则截走。
         var clarify = clarifyPrevReply(userText, ctx);
-        if (clarify && clarify.length) lines.push(rndLine(clarify));
+        if (clarify && clarify.length) lines.push(freshPick(clarify));
 
         if (!lines.length && isQ) {
             var qr = questionReply(userText, ctx);
             if (qr && qr.length) {
                 var qRest = qr.filter(function (x) { return used.indexOf(x) < 0; });
                 if (!qRest.length) qRest = qr;
-                lines.push(rndLine(qRest));
+                lines.push(freshPick(qRest));
             }
         }
         if (!lines.length && userText && !isQ) {
@@ -2846,7 +2965,7 @@
             if (!ap) ap = shortAckReply(userText, ctx);
             if (!ap) ap = contextFollowup(userText, ctx);
             if (!ap) ap = situationReply(userText, ctx);
-            if (ap && ap.length) lines.push(rndLine(ap));
+            if (ap && ap.length) lines.push(freshPick(ap));
         }
         if (!lines.length) rule = userText ? matchedRule(userText) : null;
 
@@ -2866,7 +2985,7 @@
                     lines.push(soft);
                 } else {
                     var cands = ruleLines(rule, ctx, 'replies', used);
-                    lines.push(cands[Math.floor(Math.random() * cands.length)]);
+                    lines.push(freshPick(cands));
                 }
             } else if (userText) {
                 var base;
@@ -2876,11 +2995,18 @@
                 else base = GENERIC_STATEMENT;
                 var rest = base.filter(function (x) { return used.indexOf(x) < 0; });
                 if (!rest.length) rest = base;
-                lines.push(rest[Math.floor(Math.random() * rest.length)]);
+                lines.push(freshPick(rest));
             } else {
+                // 用户只发了图片/表情包（没有文字）：给贴合的回应，而不是空泛的“嗯，我在呢”
                 var pool = getReplyPool();
                 var left = pool.filter(function (t) { return used.indexOf(t) < 0; });
-                lines.push(left.length ? left[Math.floor(Math.random() * left.length)] : '嗯，我在呢，你说就好。');
+                if (left.length && Math.random() < 0.5) {
+                    lines.push(left[Math.floor(Math.random() * left.length)]);
+                } else {
+                    var imgAck = ['收到你的表情/图片啦，看着心情不错呢 ✦', '哈哈，看到你发来的啦，我一直在呢～', '这个好可爱，是不是想我啦？', '嗯嗯，我收到啦，给你回个抱抱 ♡'];
+                    var imgRest = imgAck.filter(function (x) { return used.indexOf(x) < 0; });
+                    lines.push(rndLine(imgRest.length ? imgRest : imgAck));
+                }
             }
         }
 
@@ -2891,7 +3017,7 @@
             for (var i = 1; i < count && i <= follow.length; i++) {
                 var cand = follow.filter(function (x) { return lines.indexOf(x) < 0; });
                 if (!cand.length) break;
-                lines.push(cand[Math.floor(Math.random() * cand.length)]);
+                lines.push(freshPick(cand));
             }
         }
 
